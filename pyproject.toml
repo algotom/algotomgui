@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "algotomgui"
+version = "1.0.0"
+description = "GUI software for tomography data processing with Algotom."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{name = "Nghia Vo", email = "nvo@bnl.gov"}]
+keywords = ["Tomography", "Reconstruction", "Synchrotron", "GUI",
+            "Algotom"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "algotom",
+    "numpy",
+    "scipy",
+    "h5py",
+    "pillow",
+    "PySide6",
+    "pyqtgraph",
+    "paramiko>=3",
+]
+
+[project.urls]
+Homepage = "https://github.com/algotom/algotomgui"
+Issues = "https://github.com/algotom/algotomgui/issues"
+
+[project.optional-dependencies]
+# Standalone app (python build_exe_app.py)
+build = ["pyinstaller>=6"]
+
+[project.scripts]
+algotomgui = "algotomgui.main:main"
+
+[tool.setuptools.packages.find]
+include = ["algotomgui", "algotomgui.*"]
+
+[tool.setuptools.package-data]
+algotomgui = ["assets/*.png"]

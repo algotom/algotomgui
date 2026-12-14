@@ -1,2 +1,160 @@
-# algotomgui
-GUI for Algotom workflows, from data preprocessing and reconstruction to cluster job submission.
+# Algotom GUI
+
+[![Tests](https://github.com/algotom/algotomgui/actions/workflows/tests.yml/badge.svg)](https://github.com/algotom/algotomgui/actions/workflows/tests.yml)
+
+**Algotom GUI** (`algotomgui`) is a graphical interface for processing
+parallel-beam tomography data with [Algotom](https://github.com/algotom/algotom),
+from browsing raw data and tuning parameters to full reconstruction, data
+reduction and batch processing on a Slurm cluster. It also gives easy access
+to one of Algotom's distinctive features, **vertical reconstruction**:
+slices along the rotation axis reconstructed directly from the projections,
+without reconstructing the full volume.
+
+Every processing step in the GUI is turned into a self-contained Python
+script plus a JSON file of its parameters, so results are reproducible and
+workflows can be rerun outside the GUI, locally or on a cluster.
+
+<!-- Screenshot of the GUI: to be added -->
+
+## Features
+
+- **Data browser**: browse folders; preview images, HDF/NeXus, MetaImage
+  (`.mhd`/`.raw`) and text files; inspect HDF trees; convert tif stacks to
+  HDF and HDF slices to tif; edit scripts.
+- **Read rules for any beamline**: tell the GUI where your HDF/NeXus files
+  keep the projections, angles, flat and dark fields (separate datasets, or
+  one dataset with an *image key*, as at Diamond Light Source). Inputs are
+  then filled automatically.
+- **Reconstruction**: flat-field and distortion correction, cropping,
+  downsampling, zinger and ring removal, phase filter, automatic or manual
+  center finding, and FBP/DFI/Gridrec and other Algotom methods, on CPU or
+  GPU. Standard (180°) and half-acquisition (360°) scans are supported.
+- **Vertical reconstruction**, a distinctive Algotom feature: reconstruct
+  vertical slices, along the rotation axis, directly from the projections,
+  without reconstructing the full volume first (Algotom's `vertrec`
+  module). It is a fast way to view a sample along its height, check the
+  whole scan for alignment or artifacts, or extract just the vertical
+  sections of interest from very large datasets, saving time and storage.
+- **Parameter tuning and comparison**: reconstruct one slice with a range of
+  values of a parameter, and compare up to 8 datasets side by side.
+- **Data reduction**: crop, rescale (8/16-bit), downsample and reslice
+  volumes; output to HDF, tif or MetaImage (`.mhd`, e.g. for Avizo,
+  Dragonfly).
+- **Workflow manager**: apply a workflow to many scans (e.g. scan numbers
+  `74-80, 85`), and run the jobs on this computer or submit them to a Slurm
+  cluster over SSH. Your own Python scripts (with or without `argparse`)
+  can be run as jobs too.
+
+## Installation
+
+Python 3.10 or newer is required.
+
+From PyPI:
+
+```bash
+pip install algotomgui
+```
+
+From conda-forge:
+
+```bash
+conda install -c conda-forge algotomgui
+```
+
+From source:
+
+```bash
+git clone https://github.com/algotom/algotomgui.git
+cd algotomgui
+pip install .
+```
+
+Optional packages, used if installed:
+
+- `tomopy` and `astra-toolbox` for their reconstruction methods (e.g.
+  Gridrec), and `numba` with CUDA for GPU reconstruction. They are easiest to
+  install with conda: `conda install -c conda-forge tomopy astra-toolbox`.
+  Methods whose package is missing are reported when selected.
+
+### Standalone app
+
+To build a standalone app (a folder with an executable that runs without
+Python), install PyInstaller in the environment of the GUI and run from the
+repository root:
+
+```bash
+pip install pyinstaller
+python build_exe_app.py
+```
+
+The app is written to `build_app/algotomgui/`; move the whole folder to
+relocate it. Optional packages installed in the environment (tomopy, astra)
+are bundled.
+
+## Usage
+
+```bash
+algotomgui                    # or: algotomgui -b /path/to/data
+```
+
+`-b` sets the base folder of the Data browser.
+
+A typical session:
+
+1. **Data browser**: click **Select base** for your data and **Output base**
+   for the results. If your files don't follow the default layout
+   (`entry/data/data`, `entry/data/rotation_angle`, `entry/data/flat`,
+   `entry/data/dark`), click **Set rule** first.
+2. Right-click a scan file and choose **Use in other tabs as** → *Tomography
+   data* (or *Angles*, for a metadata file). The inputs of all the
+   processing tabs are filled. Shortcut: type a scan number (e.g. `55`) in
+   the Data path and press Enter to fill the data, angles, flat and dark
+   from the scan's folder (`scan_00055`), or in the Flat/Dark path for the
+   flat and dark fields of another scan. The folders searched (in the
+   input base, its parent or sub-folders) are set in **Set rule**
+   (default: `tomography/metadata`, `tomography/raw_data`, `metadata`,
+   `raw_data`, ...).
+3. **Slice reconstruction**: enable the processing steps you need, find the
+   center (**Auto**, or **Manual** in Center finding), and **Run** to check a
+   few slices. Use **Parameter tuning** to compare values of a parameter.
+4. **Full reconstruction** for the whole volume, **Vertical
+   reconstruction** for vertical slices only, or **Add to job list** to
+   apply the same parameters to many scans in the **Workflow manager**.
+
+Hover a tab's name for a short summary of what it does; every field has a
+tooltip.
+
+Angles not stored in the data? Right-click the **Angles** field and choose
+**Add manually...**: a short Python script (preset with
+`np.linspace(0, 180, <number of projections>)`) computes `angles`, which are
+saved under the output base (`custom_angles/`) and used as the Angles input.
+
+## Tabs
+
+| Tab | Purpose |
+|---|---|
+| Data browser | Browse, preview and convert data; set the input/output bases and the read rule. |
+| Slice reconstruction | Reconstruct a few slices quickly to choose the processing parameters. |
+| Center finding | Find the center of rotation by eye (projection, sinogram, slice or vertical-slice methods). |
+| Parameter tuning | Reconstruct one slice for several values of a parameter. |
+| Comparison viewer | Compare up to 8 datasets side by side, with line profiles and histograms. |
+| Full reconstruction | Reconstruct all (or a range of) slices, chunk by chunk. |
+| Vertical reconstruction | Reconstruct vertical slices along the rotation axis directly from the projections, without a full reconstruction. |
+| Data reduction | Crop, rescale, downsample and reslice reconstructed volumes. |
+| Workflow manager | Run workflows and custom scripts on many datasets, locally or on Slurm. |
+
+## Outputs
+
+Each run creates a new folder under the output base, e.g.
+`<output base>/<scan>/full_reconstruction_001/`, containing:
+
+- the generated script (a copy of the processing code, needing only numpy,
+  h5py and Algotom), which can be rerun with `python <script>.py`;
+- `parameters.json`, recording the parameters and the run status;
+- the results (HDF or tif) and `run.log`.
+
+**Save config/script...** in a tab saves the parameters as JSON (to reload
+later or use as a workflow) or as a standalone Python script.
+
+Settings (bases, read rule, theme, Slurm resources, ...) are kept in
+`~/.algotomgui/algotomgui_config.json`.

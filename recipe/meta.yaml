@@ -1,0 +1,63 @@
+{% set name = "algotomgui" %}
+{% set version = "1.0.0" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  script: "{{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation"
+  noarch: python
+  entry_points:
+    - algotomgui = algotomgui.main:main
+
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=77
+    - wheel
+  run:
+    - python >=3.10
+    - algotom
+    - numpy
+    - scipy
+    - h5py
+    - pillow
+    - pyside6
+    - pyqtgraph
+    - paramiko >=3
+  run_constrained:
+    # Optional reconstruction backends, used if installed
+    - tomopy >=1.15
+    - astra-toolbox >=2.1
+
+test:
+  imports:
+    - algotomgui
+    - algotomgui.lib.recon_core
+    - algotomgui.lib.job_core
+  commands:
+    - pip check
+  requires:
+    - pip
+
+about:
+  home: https://github.com/algotom/algotomgui
+  dev_url: https://github.com/algotom/algotomgui
+  license: Apache-2.0
+  license_file: LICENSE
+  summary: GUI software for tomography data processing with Algotom
+  description: |
+    Graphical interface for processing parallel-beam tomography data with
+    Algotom: data browsing, reconstruction (including vertical slices),
+    parameter tuning, data reduction, and batch processing locally or on a
+    Slurm cluster.
+
+extra:
+  recipe-maintainers:
+    - nghia-vo

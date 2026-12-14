@@ -1,0 +1,105 @@
+name: Publish to PyPI and Conda
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  check_version:
+    name: Check versions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # pyproject.toml, algotomgui/__init__.py, recipe/meta.yaml and the
+      # release tag (e.g. v1.0.0) must agree
+      - name: Compare versions
+        run: |
+          py=$(grep -m1 '^version' pyproject.toml | sed -E 's/.*"(.*)".*/\1/')
+          init=$(grep -m1 '__version__' algotomgui/__init__.py | sed -E 's/.*"(.*)".*/\1/')
+          conda=$(grep -m1 'set version' recipe/meta.yaml | sed -E 's/.*"(.*)".*/\1/')
+          tag="${GITHUB_REF_NAME#v}"
+          echo "pyproject=$py __init__=$init meta.yaml=$conda tag=$tag"
+          if [ "$py" != "$init" ] || [ "$py" != "$conda" ] || [ "$py" != "$tag" ]; then
+            echo "::error::Versions differ: pyproject=$py, __init__=$init, meta.yaml=$conda, tag=$tag"
+            exit 1
+          fi
+
+  tests:
+    name: Tests
+    needs: check_version
+    uses: ./.github/workflows/tests.yml
+
+  publish_pypi:
+    name: Build and Upload to PyPI
+    needs: tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+
+      - name: Build package
+        run: python -m build
+
+      - name: Check package
+        run: twine check dist/*
+
+      - name: Publish to PyPI
+        env:
+          TWINE_USERNAME: "__token__"
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload dist/*
+
+  publish_conda:
+    name: Build and Upload to Conda
+    needs: tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Conda
+        uses: conda-incubator/setup-miniconda@v4
+        with:
+          miniforge-version: "latest"
+          auto-activate: true
+          activate-environment: ""
+          channels: conda-forge
+          channel-priority: strict
+          conda-remove-defaults: true
+
+      - name: Install Conda Build Tools
+        run: |
+          conda install -n base -y conda-build anaconda-client
+          conda build --version
+
+      - name: Build Conda Package
+        run: |
+          conda build -c conda-forge recipe/
+
+      - name: Get Package Path
+        run: |
+          echo "PACKAGE_PATH=$(conda build -c conda-forge --output recipe/)" >> "$GITHUB_ENV"
+
+      - name: Upload to Anaconda Cloud
+        env:
+          ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
+        run: |
+          anaconda upload --user algotom --force "$PACKAGE_PATH"
