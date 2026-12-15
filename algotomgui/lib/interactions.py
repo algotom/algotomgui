@@ -961,9 +961,19 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         path = path or self.preview_file
         if not path.lower().endswith(util.HDF_EXT):
             return
-        window = ren.HdfContentWindow(self, path, util.hdf_nodes(path))
-        window.datasetActivated.connect(self.preview_hdf_dataset)
-        window.show()
+        # One window per file: shown again if already open
+        windows = self.__dict__.setdefault("hdf_windows", {})
+        key = os.path.abspath(path)
+        window = windows.get(key)
+        if window is None:
+            window = ren.HdfContentWindow(self, path, util.hdf_nodes(path))
+            window.datasetActivated.connect(self.preview_hdf_dataset)
+            window.destroyed.connect(lambda _o=None, k=key:
+                                     windows.pop(k, None))
+            windows[key] = window
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
 
     def preview_hdf_dataset(self, path, key):
         """Preview a dataset double-clicked in an HDF content window."""

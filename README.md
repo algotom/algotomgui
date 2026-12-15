@@ -5,26 +5,41 @@
 **Algotom GUI** (`algotomgui`) is a graphical interface for processing
 parallel-beam tomography data with [Algotom](https://github.com/algotom/algotom),
 from browsing raw data and tuning parameters to full reconstruction, data
-reduction and batch processing on a Slurm cluster. It also gives easy access
-to one of Algotom's distinctive features, **vertical reconstruction**:
-slices along the rotation axis reconstructed directly from the projections,
-without reconstructing the full volume.
+reduction and batch processing on a local computer or on a Slurm cluster. It also makes distortion correction, vertical reconstruction, and half-acquisition reconstruction accessible with just a few clicks.
 
-Every processing step in the GUI is turned into a self-contained Python
-script plus a JSON file of its parameters, so results are reproducible and
-workflows can be rerun outside the GUI, locally or on a cluster.
 
-<!-- Screenshot of the GUI: to be added -->
+Distinctive design principles
+=============================
+There are many GUIs for processing tomographic data, some of which also support workflow design. However, AlgotomGUI has 
+several distinctive features:
+- Simple yet flexible. It supports HDF/NXS files with different naming conventions, provides built-in workflows, and allows users   
+  to add custom Python workflows. Users can run workflows locally or on a Slurm cluster through the same GUI.
+- Reproducible workflows. Workflows and parameters are saved as Python scripts and JSON files, allowing users to rerun them outside 
+  the GUI, locally or on a cluster.
+- Flexible ring removal. Users can combine multiple ring removal methods in different orders to tackle challenging ring artifacts.
+- Easy access to vertical slice reconstruction. This is useful for limited-angle tomography and samples with surfaces parallel to 
+  the beam (e.g., battery layers).
+- Easy access to well-known but less commonly used methods. Distortion correction and half-acquisition reconstruction can be 
+  performed with just a few clicks.
+- Easy batch processing. Processing multiple datasets, managing workflows, and handling checkpoints are straightforward.
+- "Drinking your own champagne." The developer is also an active user of the software, helping to keep it practical and close to 
+  users' needs.
 
-## Features
+Features
+========
 
-- **Data browser**: browse folders; preview images, HDF/NeXus, MetaImage
-  (`.mhd`/`.raw`) and text files; inspect HDF trees; convert tif stacks to
-  HDF and HDF slices to tif; edit scripts.
-- **Read rules for any beamline**: tell the GUI where your HDF/NeXus files
+- **Data browser**: browse folders; preview images, HDF/NeXus, MetaImage (`.mhd`/`.raw`) and text files; inspect HDF trees; 
+  convert tif stacks to HDF and HDF slices to tif; edit Python scripts.
+
+  ![data_browser](figs/data_browser.png)
+
+- **Read rules for tomography beamline**: tell the GUI where your HDF/NeXus files
   keep the projections, angles, flat and dark fields (separate datasets, or
   one dataset with an *image key*, as at Diamond Light Source). Inputs are
   then filled automatically.
+
+  ![rule](figs/read_rule.png) ![right_click](figs/right_click.png)
+
 - **Reconstruction**: flat-field and distortion correction, cropping,
   downsampling, zinger and ring removal, phase filter, automatic or manual
   center finding, and FBP/DFI/Gridrec and other Algotom methods, on CPU or
