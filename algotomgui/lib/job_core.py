@@ -759,6 +759,9 @@ sys.argv = [script] + record["command_arguments"]
 # The modules next to the original script can be imported
 sys.path.insert(0, {folder!r})
 signal.signal(signal.SIGTERM, stop)
+if hasattr(signal, "SIGBREAK"):
+    # Windows: the stop request is a CTRL_BREAK_EVENT
+    signal.signal(signal.SIGBREAK, stop)
 save("running")
 print("$ python " + " ".join([{name!r}] + record["command_arguments"]),
       flush=True)
@@ -956,11 +959,15 @@ def scan_path(path, number):
         return SCAN_PATTERN.sub(
             lambda m: m.group(1) + (new if m.group(2) == digits
                                     else m.group(2)), path)
-    # No 'scan_' prefix: the number in the folder and file names
-    folder, name = os.path.split(os.path.normpath(path))
-    parent, base = os.path.split(folder)
+    # No 'scan_' prefix: the number in the folder and file names (the
+    # separators of the path kept, e.g. '/' on Windows)
+    parts = re.split(r"([\\/]+)", path)
     swap = re.compile(rf"(?<!\d){digits}(?!\d)")
-    return os.path.join(parent, swap.sub(new, base), swap.sub(new, name))
+    names = [i for i, part in enumerate(parts) if part and
+             not re.fullmatch(r"[\\/]+", part)]
+    for i in names[-2:]:
+        parts[i] = swap.sub(new, parts[i])
+    return "".join(parts)
 
 
 def name_pattern(name, digits, new):
@@ -1112,6 +1119,9 @@ def pid_running(pid, script=None):
     the script's (if given)."""
     if not pid:
         return False
+    if os.name == "nt":
+        # os.kill(pid, 0) would terminate the process on Windows
+        return windows_pid_running(pid)
     try:
         os.kill(int(pid), 0)
     except (OSError, ValueError):
@@ -1128,6 +1138,34 @@ def pid_running(pid, script=None):
         except OSError:
             return False
     return True
+
+
+def windows_pid_running(pid):
+    """True if a Windows process is running (its exit code: STILL_ACTIVE)."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                     wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE,
+                                            ctypes.POINTER(wintypes.DWORD))
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    query_limited_information, still_active = 0x1000, 259
+    try:
+        handle = kernel32.OpenProcess(query_limited_information, False,
+                                      int(pid))
+    except (OverflowError, ValueError):
+        return False
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == still_active
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def signal_local(pid, kill=False):

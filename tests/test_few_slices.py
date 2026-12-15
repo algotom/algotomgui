@@ -252,7 +252,9 @@ class FewSlicesCoreTest(unittest.TestCase):
                 " np.float32))\n"
                 "f.swmr_mode = True\nf.flush()\nos._exit(0)\n")
         subprocess.run([sys.executable, "-c", code], check=True)
-        self.assertTrue(rutil.hdf_left_open(path))
+        if os.name != "nt":
+            # HDF5 on Windows opens such a file anyway (nothing to clear)
+            self.assertTrue(rutil.hdf_left_open(path))
         # The Data browser still reads it (SWMR read mode)
         self.assertEqual(util.hdf_array_keys(path, 1),
                          [("entry/data/data", (3, 8, 8))])

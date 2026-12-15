@@ -38,7 +38,7 @@ Features
   one dataset with an *image key*, as at Diamond Light Source). Inputs are
   then filled automatically.
 
-  ![rule](figs/read_rule.png) ![right_click](figs/right_click.png)
+  ![rule](figs/read_rule.png)
 
 - **Reconstruction**: flat-field and distortion correction, cropping,
   downsampling, zinger and ring removal, phase filter, automatic or manual
