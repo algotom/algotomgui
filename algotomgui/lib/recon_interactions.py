@@ -847,7 +847,7 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
 
     @ren.safe_call
     def save_config(self):
-        return self.save_config_or_script(self.job_params())
+        return self.save_config_and_script(self.job_params())
 
     @ren.safe_call
     def add_to_job_list(self):

@@ -168,8 +168,9 @@ Each run creates a new folder under the output base, e.g.
 - `parameters.json`, recording the parameters and the run status;
 - the results (HDF or tif) and `run.log`.
 
-**Save config/script...** in a tab saves the parameters as JSON (to reload
-later or use as a workflow) or as a standalone Python script.
+**Save config/script...** in a tab saves both the parameters as JSON (to
+reload later or use as a workflow) and a standalone Python script running
+them (`<name>.json` and `<name>.py`).
 
 Settings (bases, read rule, theme, Slurm resources, ...) are kept in
 `~/.algotomgui/algotomgui_config.json`.

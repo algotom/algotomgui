@@ -13,8 +13,7 @@ import algotomgui.lib.rendering as ren
 import algotomgui.lib.utilities as util
 import algotomgui.lib.recon_utilities as rutil
 
-CONFIG_FILTER = "Parameters (*.json)"
-SCRIPT_FILTER = "Python script with its parameters (*.py)"
+SAVE_FILTER = "Parameters and Python script (*.json *.py)"
 
 
 class BaseLogic:
@@ -36,35 +35,34 @@ class BaseLogic:
     def remember_folder(self, purpose, path):
         util.set_last_folder(self.folder_key(purpose), path)
 
-    def save_config_or_script(self, params):
-        """Save config/script...: the parameters (JSON, read by Load
-        configuration... and the Workflow manager) or a Python script
-        running them (with <name>.json next to it)."""
+    def save_config_and_script(self, params):
+        """Save config/script...: both <name>.json (the parameters, read by
+        Load configuration... and the Workflow manager) and <name>.py (a
+        Python script running them)."""
         start = os.path.join(self.last_folder("config", "output"),
-                             f"{params['workflow']}.json")
-        path, chosen = QFileDialog.getSaveFileName(
-            self, "Save the configuration or a script", start,
-            f"{CONFIG_FILTER};;{SCRIPT_FILTER}")
+                             params["workflow"])
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save the configuration and its script", start,
+            SAVE_FILTER)
         if not path:
             return None
-        if not path.lower().endswith((".json", ".py")):
-            path += ".py" if chosen == SCRIPT_FILTER else ".json"
-        if path.lower().endswith(".py"):
-            json_path = os.path.splitext(path)[0] + ".json"
-            if os.path.exists(json_path) and QMessageBox.question(
-                    self, "Save script", f"The parameters of the script "
-                    f"go to {os.path.basename(json_path)}, which exists. "
-                    f"Replace it?") != QMessageBox.Yes:
-                return None
-        self.remember_folder("config", path)
-        files = rutil.save_config_or_script(path, params)
-        if len(files) > 1:
-            self.set_status(f"Script saved to {files[0]} with its "
-                            f"parameters in {os.path.basename(files[1])} "
-                            f"(run: python {os.path.basename(files[0])}).")
-        else:
-            self.set_status(f"Configuration saved to {path} (Load "
-                            f"configuration... reads it).")
+        stem, ext = os.path.splitext(path)
+        if ext.lower() not in (".json", ".py"):
+            stem = path
+        script_path, json_path = stem + ".py", stem + ".json"
+        # The dialog only confirms replacing the file typed
+        existing = [os.path.basename(p) for p in (script_path, json_path)
+                    if p != path and os.path.exists(p)]
+        if existing and QMessageBox.question(
+                self, "Save config/script", f"{', '.join(existing)} "
+                f"exists. Replace it?") != QMessageBox.Yes:
+            return None
+        self.remember_folder("config", script_path)
+        files = rutil.save_config_and_script(script_path, params)
+        self.set_status(f"Configuration saved to {json_path} (Load "
+                        f"configuration... reads it) and script to "
+                        f"{os.path.basename(script_path)} (run: python "
+                        f"{os.path.basename(script_path)}).")
         return files
 
     def is_busy(self):

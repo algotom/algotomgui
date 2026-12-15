@@ -304,10 +304,10 @@ class DataReductionUI(BaseTab):
             grid, 4, [("Save config/script...", self.save_config),
                       ("Add to job list", self.add_to_job_list)])
         self.btn_save_config.setToolTip(
-            "Save these parameters: a JSON file (.json), to load them later "
+            "Save these parameters as <name>.json, to load them later "
             "(Load configuration...) or use them as a workflow in the "
-            "Workflow manager; or a Python script (.py) running them, with "
-            "its parameters in <name>.json next to it (python <name>.py).")
+            "Workflow manager, and a Python script <name>.py running them "
+            "(python <name>.py).")
         self.btn_add_job.setToolTip(
             "Add a job reducing these datasets with these parameters to "
             "the Workflow manager tab, as a draft; its Data reduction workflow "

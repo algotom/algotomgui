@@ -697,19 +697,20 @@ class JobManagerTest(unittest.TestCase):
             path = os.path.join(self.folder.name, "full.json")
             self.assertEqual(full.btn_save_config.text(),
                              "Save config/script...")
+            # A .json name typed: the script is saved next to it too
             self.patch(QFileDialog, "getSaveFileName",
                        lambda *a, **k: (path, ""))
-            full.save_config()
+            self.assertEqual(
+                [os.path.basename(f) for f in full.save_config()],
+                ["full.py", "full.json"])
             self.patch(QFileDialog, "getOpenFileName",
                        lambda *a, **k: (path, ""))
             other.load_config()
             self.assertEqual(other.collect_params(), full.collect_params())
-            # A Python script (chosen by its filter, no extension typed):
-            # its parameters next to it, and it runs on its own
+            # No extension typed: both files, and the script runs on its own
             folder = tempfile.mkdtemp(dir=self.folder.name)
             self.patch(QFileDialog, "getSaveFileName", lambda *a, **k: (
-                os.path.join(folder, "my_recon"),
-                "Python script with its parameters (*.py)"))
+                os.path.join(folder, "my_recon"), ""))
             files = full.save_config()
             self.assertEqual([os.path.basename(f) for f in files],
                              ["my_recon.py", "my_recon.json"])

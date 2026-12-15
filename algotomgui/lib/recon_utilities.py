@@ -560,25 +560,13 @@ def make_few_slices_script(json_name, workflow="few_slices"):
     )
 
 
-def save_config(path, params):
-    """Parameters of a workflow (JSON file): read by Load configuration... and
-    the Workflow manager."""
-    with open(path, "w") as file:
-        json.dump(params, file, indent=2)
-        file.write("\n")
-
-
-def save_config_or_script(path, params):
-    """Save config/script...: a .json file of the parameters, or a .py
-    script of the workflow with its parameters in <name>.json next to it.
-    Returns the files written."""
-    if path.lower().endswith(".py"):
-        json_name = os.path.splitext(os.path.basename(path))[0] + ".json"
-        params = dict(params, output=dict(params.get("output", {}),
-                                          run_folder=""))
-        return [path, save_script(path, params, json_name)]
-    save_config(path, params)
-    return [path]
+def save_config_and_script(script_path, params):
+    """Save config/script...: a .py script of the workflow and its
+    parameters in <name>.json next to it (also read by Load
+    configuration...). Returns the files written: [script, json]."""
+    params = dict(params, output=dict(params.get("output", {}),
+                                      run_folder=""))
+    return [script_path, save_script(script_path, params)]
 
 
 def save_script(script_path, params, json_name=None):
