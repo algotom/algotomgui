@@ -1137,6 +1137,23 @@ def pid_running(pid, script=None):
                     return script.encode() in file.read()
         except OSError:
             return False
+        return True
+    # No /proc (macOS, BSD): an ended child not yet reaped (a zombie) still
+    # answers os.kill(pid, 0), its state is given by ps
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-o", "command=", "-p", str(int(pid))],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+    line = result.stdout.strip()
+    if result.returncode != 0 or not line:
+        return False
+    state, _, command = line.partition(" ")
+    if state.startswith("Z"):
+        return False
+    if script:
+        return script in command
     return True
 
 
