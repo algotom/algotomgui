@@ -916,7 +916,10 @@ class JobManagerTest(unittest.TestCase):
     def test_custom_script_jobs_run_locally(self):
         from PySide6.QtWidgets import QDialog
         with tempfile.TemporaryDirectory() as folder:
-            script = self.write_cli(folder)
+            # A path with "\U" (as C:\Users on Windows), in the launcher
+            scripts = os.path.join(folder, "x\\Users")
+            os.makedirs(scripts)
+            script = self.write_cli(scripts)
             manager = JobManager()
             try:
                 rutil.set_settings(output_base=os.path.join(folder, "out"))
@@ -938,7 +941,8 @@ class JobManagerTest(unittest.TestCase):
                 self.wait(lambda: all(j["status"] in jcore.FINAL
                                       for j in manager.jobs), tab=manager)
                 for job, scan in zip(manager.jobs, (3, 4)):
-                    self.assertEqual(job["status"], "completed")
+                    self.assertEqual(job["status"], "completed",
+                                     job["message"])
                     with open(os.path.join(job["run_folder"],
                                            f"result_{scan}.json")) as stream:
                         self.assertEqual(json.load(stream)["label"], "x")

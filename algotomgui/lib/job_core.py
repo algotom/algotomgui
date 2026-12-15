@@ -726,8 +726,9 @@ def check_job(job):
 
 
 CUSTOM_LAUNCHER_CODE = '''#!/usr/bin/env python
-"""Run {name} (a copy of {original}) with the arguments of
-parameters.json; the status of the run is recorded there."""
+# Runs {name} (a copy of {original}) with the arguments of
+# parameters.json; the status of the run is recorded there.
+# (Comments, not a docstring: no escapes such as \\U in Windows paths)
 
 import json
 import os
