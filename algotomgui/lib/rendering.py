@@ -497,8 +497,12 @@ def apply_theme(app, theme_name="Classic"):
         pal.setColor(role, QColor(sel_theme[key]))
     for role in (QPalette.Text, QPalette.ButtonText):
         pal.setColor(QPalette.Disabled, role, QColor(sel_theme["TEXT_DIM"]))
-    app.setPalette(pal)
-    app.setStyleSheet(build_qss(sel_theme))
+    # Setting them restyles every existing widget, even if unchanged
+    if app.palette() != pal:
+        app.setPalette(pal)
+    qss = build_qss(sel_theme)
+    if app.styleSheet() != qss:
+        app.setStyleSheet(qss)
 
 
 def get_colormap(name):

@@ -822,6 +822,9 @@ class JobManagerTest(unittest.TestCase):
             self.assertIn(f"{sys.executable} -u", text)
             self.assertIn("#SBATCH --cpus-per-task=32", text)
             connection.state = "RUNNING"
+            # A forced poll is skipped while one is in progress (the next
+            # one would come only after the auto-refresh interval)
+            self.wait(lambda: not manager.polling)
             manager.poll_slurm(force=True)
             self.wait(lambda: jobs[0]["status"] == jcore.RUNNING)
             manager.stop_jobs(jobs)

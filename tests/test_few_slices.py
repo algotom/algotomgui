@@ -1,3 +1,4 @@
+import gc
 import json
 import glob
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 from PIL import Image
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
 import algotomgui.lib.recon_core as core
@@ -25,6 +27,20 @@ HEIGHT = 8
 CONFIG_FOLDER = tempfile.TemporaryDirectory()
 util.get_config_path = lambda: os.path.join(CONFIG_FOLDER.name,
                                             "config.json")
+
+
+def delete_widget(widget):
+    """Delete a closed widget now: hidden widgets left by a test (with their
+    unparented plot menus) slow down the following ones."""
+    widget.close()
+    widget.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
+
+
+def close_gui(gui):
+    gui.shutdown()
+    delete_widget(gui.main_win)
 
 
 def make_projections(total, width, axis, num_angle, seed=0):
@@ -447,7 +463,7 @@ class FewSlicesTabTest(unittest.TestCase):
 
     def tearDown(self):
         self.tab.stop_processes()
-        self.tab.close()
+        delete_widget(self.tab)
         self.folder.cleanup()
 
     def wait(self, timeout=300):
@@ -690,7 +706,7 @@ class FewSlicesTabTest(unittest.TestCase):
             self.assertIsNone(tab.p_img.image_item.contrast_levels)
             self.assertIsNone(hist.user_levels("slice"))
         finally:
-            gui.shutdown()
+            close_gui(gui)
 
     def test_first_run_asks_for_the_output_base(self):
         from PySide6.QtWidgets import QFileDialog, QMessageBox
@@ -731,7 +747,7 @@ class FewSlicesTabTest(unittest.TestCase):
             self.assertIs(tabs.currentWidget(), tab)
         finally:
             QMessageBox.question, QFileDialog.getExistingDirectory = saved
-            gui.shutdown()
+            close_gui(gui)
         self.assertIsNone(rutil.ASK_OUTPUT_BASE)
 
     def test_warnings_and_errors_shown_in_the_gui(self):
@@ -776,7 +792,7 @@ class FewSlicesTabTest(unittest.TestCase):
             self.assertEqual(status.text(), "Error: worker failed")
             self.assertEqual(dialogs, ["worker failed"])
         finally:
-            gui.shutdown()
+            close_gui(gui)
             messages.QMessageBox = saved
         self.assertIsNot(warnings.showwarning,
                          gui.messages.on_python_warning)
@@ -874,7 +890,7 @@ class FewSlicesTabTest(unittest.TestCase):
                     self.assertEqual(tab.index_range(kind),
                                      {"start": 0, "stop": -1})
         finally:
-            gui.shutdown()
+            close_gui(gui)
 
     def test_input_and_output_bases_kept_for_next_session(self):
         from PySide6.QtWidgets import QFileDialog
@@ -931,7 +947,7 @@ class FewSlicesTabTest(unittest.TestCase):
             gui.browser.select_base_folder()
         finally:
             QFileDialog.getExistingDirectory = saved
-            gui.shutdown()
+            close_gui(gui)
         # The next session: both back
         gui = AlgotomGuiInteraction()
         try:
@@ -939,7 +955,7 @@ class FewSlicesTabTest(unittest.TestCase):
             self.assertEqual(gui.browser.lbl_output_base.text(), outputs)
             self.assertEqual(rutil.output_base(), outputs)
         finally:
-            gui.shutdown()
+            close_gui(gui)
 
     def test_run_without_reconstruction_saves_sinograms(self):
         tab = self.tab

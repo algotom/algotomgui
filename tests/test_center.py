@@ -14,7 +14,7 @@ import algotomgui.lib.recon_core as core
 import algotomgui.lib.utilities as util
 from algotomgui.lib.center_interactions import CenterFinder
 from algotomgui.lib.recon_interactions import FewSlicesRecon
-from test_few_slices import write_scan
+from test_few_slices import close_gui, delete_widget, write_scan
 
 
 class CenterFinderTest(unittest.TestCase):
@@ -39,7 +39,7 @@ class CenterFinderTest(unittest.TestCase):
     def tearDown(self):
         for data in self.tab.loaded_datasets():
             data.close()
-        self.tab.close()
+        delete_widget(self.tab)
 
     def wait(self):
         while self.tab.is_busy():
@@ -338,7 +338,7 @@ class CenterFinderTest(unittest.TestCase):
             # Each tab keeps its scan type
             self.assertEqual(gui.full.scan_type(), "360")
         finally:
-            gui.shutdown()
+            close_gui(gui)
 
     def test_manual_find_copies_inputs(self):
         few = FewSlicesRecon()

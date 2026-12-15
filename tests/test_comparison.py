@@ -11,7 +11,7 @@ import algotomgui.lib.utilities as util
 from algotomgui.lib.interactions import BrowserTab
 from algotomgui.lib.comparison_interactions import ComparisonViewer
 # The user configuration is isolated (a temporary folder)
-import test_few_slices  # noqa: F401
+from test_few_slices import delete_widget
 
 
 class ComparisonViewerTest(unittest.TestCase):
@@ -45,7 +45,7 @@ class ComparisonViewerTest(unittest.TestCase):
 
     def tearDown(self):
         self.tab.clear_datasets()
-        self.tab.close()
+        delete_widget(self.tab)
 
     def test_several_datasets_synchronized(self):
         tab = self.tab

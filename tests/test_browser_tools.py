@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 from algotomgui.lib.interactions import BrowserTab
 from algotomgui.lib.rendering import HdfContentWindow
 # The user configuration is isolated (a temporary folder)
-import test_few_slices  # noqa: F401
+from test_few_slices import delete_widget
 
 
 class BrowserToolsTest(unittest.TestCase):
@@ -41,7 +41,7 @@ class BrowserToolsTest(unittest.TestCase):
 
     def tearDown(self):
         self.tab.slice_timer.stop()
-        self.tab.close()
+        delete_widget(self.tab)
         self.folder.cleanup()
 
     def wait(self):
