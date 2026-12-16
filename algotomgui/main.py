@@ -1,10 +1,4 @@
 import sys
-from pathlib import Path
-
-# Allow running this file directly without installing the package.
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import signal
 import argparse
 import platform

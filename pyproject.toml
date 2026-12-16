@@ -32,7 +32,6 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/algotom/algotomgui"
-Issues = "https://github.com/algotom/algotomgui/issues"
 
 [project.optional-dependencies]
 # Standalone app (python build_exe_app.py)
