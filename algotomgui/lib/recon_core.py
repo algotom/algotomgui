@@ -122,6 +122,8 @@ RECON_DATA_KEY = "entry/data/data"
 RECON_INDEX_KEY = "entry/data/slice_index"
 RECON_PARAMS_KEY = "entry/parameters"
 RECON_PARAMS_JSON = "parameters.json"
+# Windows file locks are mandatory: a reader's lock makes writes fail
+HDF_LOCKING = False if os.name == "nt" else None
 
 
 class Cancelled(Exception):
@@ -1375,7 +1377,8 @@ class SwmrWriter:
         for attempt in range(self.attempts):
             try:
                 # libver="latest" is required by SWMR
-                return h5py.File(self.path, "r+", libver="latest")
+                return h5py.File(self.path, "r+", libver="latest",
+                                 locking=HDF_LOCKING)
             except (OSError, BlockingIOError):
                 if attempt == self.attempts - 1:
                     raise
@@ -1389,7 +1392,8 @@ class SwmrWriter:
         image = images[0]
         count = len(images)
         if not self.created:
-            with h5py.File(self.path, "w", libver="latest") as file:
+            with h5py.File(self.path, "w", libver="latest",
+                           locking=HDF_LOCKING) as file:
                 file.create_dataset(
                     RECON_DATA_KEY, (len(self.indices),) + image.shape,
                     dtype=np.float32, chunks=(1,) + image.shape)

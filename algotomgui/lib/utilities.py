@@ -1405,25 +1405,29 @@ def read_references(data, inputs, method="mean", cancel_event=None,
 
 
 
+# Windows file locks are mandatory: a reader's lock makes writes fail
+HDF_LOCKING = False if os.name == "nt" else None
+
+
 def open_hdf(file_path):
     """HDF file opened for reading; a file left flagged as open for write
     (its writer was killed, or still writes it in SWMR mode) is opened in
     SWMR read mode."""
     try:
-        return h5py.File(file_path, "r")
+        return h5py.File(file_path, "r", locking=HDF_LOCKING)
     except OSError as error:
         if "open for write" not in str(error):
             raise
-    return h5py.File(file_path, "r", swmr=True)
+    return h5py.File(file_path, "r", swmr=True, locking=HDF_LOCKING)
 
 
 def open_hdf_swmr(file_path):
     """HDF file opened for reading while another process writes it in SWMR
     mode (plain read mode for files not written in SWMR mode)."""
     try:
-        return h5py.File(file_path, "r", swmr=True)
+        return h5py.File(file_path, "r", swmr=True, locking=HDF_LOCKING)
     except (OSError, ValueError):
-        return h5py.File(file_path, "r")
+        return h5py.File(file_path, "r", locking=HDF_LOCKING)
 
 
 def run_progress(run_folder, fmt, hdf_name="reconstruction.hdf",

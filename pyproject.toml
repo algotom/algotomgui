@@ -23,7 +23,7 @@ dependencies = [
     "algotom",
     "numpy",
     "scipy",
-    "h5py",
+    "h5py>=3.5",
     "pillow",
     "PySide6",
     "pyqtgraph",
