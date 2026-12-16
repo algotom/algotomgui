@@ -89,6 +89,7 @@ class CenterAlignView(QWidget):
             "Difference: image 1 - image 2 (uniform where aligned); "
             "Overlay: image 1 in red, image 2 in cyan (gray where "
             "aligned).")
+        self.combo_mode.setCurrentText("Difference")
         self.lbl_mode = tab.make_label("Mode")
         controls.addWidget(self.lbl_mode)
         controls.addWidget(self.combo_mode)

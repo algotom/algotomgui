@@ -24,6 +24,8 @@ from algotomgui.lib.center_rendering import CenterFinderUI
 # As the Batch add jobs table: the scan (its metadata file, else the
 # data), its dark-flat scan (metadata file, or empty), crop left, center
 CENTER_COLUMNS = ("Data path", "Dark-flat", "Crop left", "Center")
+# Width of the list window: that of the Batch add jobs dialog
+CENTERS_WINDOW_W = 900
 # Max number of centers of a slice series
 MAX_CENTERS = 500
 
@@ -614,7 +616,8 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
                              "list' first.")
         if self.centers_window is None:
             self.centers_window = ren.SimpleTableWindow(
-                self, "Centers of rotation", self.delete_centers)
+                self, "Centers of rotation", self.delete_centers,
+                path_columns=(0, 1), width=CENTERS_WINDOW_W)
         self.centers_window.set_rows(CENTER_COLUMNS, self.centers)
         self.centers_window.show()
         self.centers_window.raise_()

@@ -7,7 +7,7 @@ import csv
 import h5py
 import json
 import numpy as np
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 import algotomgui.lib.recon_utilities as rutil
 import algotomgui.lib.recon_core as core
@@ -69,6 +69,7 @@ class CenterFinderTest(unittest.TestCase):
         # Shift = 2 x center - (width - 1)
         self.assertEqual(view.shift(), 5)
         self.assertEqual(view.layout_kind, "side")
+        self.assertEqual(view.combo_mode.currentText(), "Difference")
         np.testing.assert_allclose(
             view.second, np.fliplr(self.tab.source.projection(360)))
         view = self.align("Sinogram", 50.0)
@@ -278,6 +279,28 @@ class CenterFinderTest(unittest.TestCase):
         self.assertEqual(table.item(0, 3).text(), "50.25")
         # Sized to the table, not to a fraction of the main window
         self.assertLess(tab.centers_window.height(), 200)
+        # As wide as Batch add; the full path in a tooltip, in a read-only
+        # editor (click a selected cell), copied from the right-click menu
+        window = tab.centers_window
+        screen = window.screen().availableGeometry().width()
+        self.assertEqual(window.width(), min(900, int(0.9 * screen)))
+        self.assertEqual(table.item(0, 0).toolTip(), tab.centers[0][0])
+        table.setCurrentCell(0, 0)
+        table.editItem(table.item(0, 0))
+        editor = table.findChild(QLineEdit)
+        self.assertTrue(editor.isReadOnly())
+        self.assertEqual(editor.text(), tab.centers[0][0])
+        table.closePersistentEditor(table.item(0, 0))
+        window.copy_current()
+        self.assertEqual(QApplication.clipboard().text(), tab.centers[0][0])
+        rect = table.visualItemRect(table.item(1, 0))
+        menu = window.build_menu(rect.center())
+        texts = [a.text() for a in menu.actions()]
+        self.assertEqual(texts[:2], ["Copy Data path", "Copy row"])
+        menu.actions()[0].trigger()
+        self.assertEqual(QApplication.clipboard().text(), tab.centers[1][0])
+        menu.deleteLater()
+        self.assertEqual(table.item(0, 3).text(), "50.25")
         tab.centers_window.close()
         path = os.path.join(self.folder.name, "centers.csv")
         tab.save_centers_to(path)
