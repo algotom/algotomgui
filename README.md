@@ -70,7 +70,10 @@ Features
 
 - **Data reduction**: crop, rescale (8/16-bit), downsample and reslice
   volumes; output to HDF, tif or MetaImage (`.mhd`, e.g. for Avizo,
-  Dragonfly).
+  Dragonfly). Global min/max rescaling across datasets, useful for time-series tomography.
+
+  ![reduction](figs/data_reduction.png)
+
 - **Workflow manager**: apply a workflow to many scans (e.g. scan numbers
   `74-80, 85`), and run the jobs on this computer or submit them to a Slurm
   cluster over SSH. Your own Python scripts (with or without `argparse`)
