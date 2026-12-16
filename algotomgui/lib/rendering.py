@@ -2245,27 +2245,78 @@ class NumpyTableModel(QAbstractTableModel):
         return f"Row {section}"
 
 
-class SimpleTableWindow(QDialog):
-    """Read-only table of a few rows (column names, values), sized to its
-    content. With on_delete(rows), right-clicking rows offers to delete
-    them (after confirmation)."""
+class ReadOnlyCellDelegate(QStyledItemDelegate):
+    """Cells of a read-only table: long texts (paths) elided on the left;
+    a click on the selected cell (or double-click) opens a read-only
+    editor to see, select and copy the full text."""
 
-    def __init__(self, parent, title, on_delete=None):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.textElideMode = Qt.ElideLeft
+
+    def createEditor(self, parent, option, index):
+        editor = QLineEdit(parent)
+        editor.setReadOnly(True)
+        editor.setFrame(False)
+        return editor
+
+    def setEditorData(self, editor, index):
+        editor.setText(str(index.data() or ""))
+        editor.selectAll()
+
+    def setModelData(self, editor, model, index):
+        pass
+
+
+class SimpleTableWindow(QDialog):
+    """Read-only table of a few rows (column names, values), as high as its
+    content. With on_delete(rows), right-clicking rows offers to delete
+    them (after confirmation). path_columns: stretched columns of paths
+    (the window then has the given width). A click on a selected cell (or
+    double-click) shows its full text to select and copy; right-click:
+    Copy; Ctrl+C copies the current cell."""
+
+    def __init__(self, parent, title, on_delete=None, path_columns=(),
+                 width=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.on_delete = on_delete
+        self.path_columns = tuple(path_columns)
+        self.width_hint = width
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         self.table = QTableWidget()
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked |
+                                   QAbstractItemView.SelectedClicked |
+                                   QAbstractItemView.EditKeyPressed)
+        self.table.setItemDelegate(ReadOnlyCellDelegate(self.table))
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setWordWrap(False)
+        self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        if on_delete is not None:
-            self.table.setContextMenuPolicy(Qt.CustomContextMenu)
-            self.table.customContextMenuRequested.connect(self.show_menu)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.show_menu)
+        copy = QShortcut(QKeySequence.Copy, self.table)
+        copy.setContext(Qt.WidgetShortcut)
+        copy.activated.connect(self.copy_current)
         layout.addWidget(self.table)
+
+    def cell_text(self, row, col):
+        item = self.table.item(row, col)
+        return item.text() if item is not None else ""
+
+    def copy_current(self):
+        index = self.table.currentIndex()
+        if index.isValid():
+            QApplication.clipboard().setText(
+                self.cell_text(index.row(), index.column()))
+
+    def copy_rows(self, rows):
+        QApplication.clipboard().setText("\n".join(
+            "\t".join(self.cell_text(r, c)
+                      for c in range(self.table.columnCount()))
+            for r in rows))
 
     def selected_rows(self, pos=None):
         rows = sorted({index.row() for index in
@@ -2278,16 +2329,34 @@ class SimpleTableWindow(QDialog):
                 rows = [row]
         return rows
 
-    def show_menu(self, pos):
+    def build_menu(self, pos):
         rows = self.selected_rows(pos)
         if not rows:
-            return
+            return None
         menu = QMenu(self)
-        text = f"Delete row {rows[0] + 1}" if len(rows) == 1 else \
-            f"Delete {len(rows)} rows"
-        menu.addAction(text).triggered.connect(
-            lambda _checked=False: self.delete_rows(rows))
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+        row, col = self.table.rowAt(pos.y()), self.table.columnAt(pos.x())
+        if row >= 0 and col >= 0:
+            name = self.table.horizontalHeaderItem(col).text()
+            text = self.cell_text(row, col)
+            menu.addAction(f"Copy {name}").triggered.connect(
+                lambda _c=False, t=text:
+                QApplication.clipboard().setText(t))
+        what = "row" if len(rows) == 1 else f"{len(rows)} rows"
+        menu.addAction(f"Copy {what}").triggered.connect(
+            lambda _c=False: self.copy_rows(rows))
+        if self.on_delete is not None:
+            menu.addSeparator()
+            text = f"Delete row {rows[0] + 1}" if len(rows) == 1 else \
+                f"Delete {len(rows)} rows"
+            menu.addAction(text).triggered.connect(
+                lambda _checked=False: self.delete_rows(rows))
+        return menu
+
+    def show_menu(self, pos):
+        menu = self.build_menu(pos)
+        if menu is not None:
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+            menu.deleteLater()
 
     def delete_rows(self, rows, confirm=True):
         if confirm:
@@ -2312,6 +2381,8 @@ class SimpleTableWindow(QDialog):
                                         else f"{value:g}")
                 if not isinstance(value, str):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                elif col in self.path_columns and value:
+                    item.setToolTip(value)
                 table.setItem(row, col, item)
         table.resizeColumnsToContents()
         table.resizeRowsToContents()
@@ -2322,6 +2393,15 @@ class SimpleTableWindow(QDialog):
             table.rowHeight(r) for r in range(table.rowCount()))
         margins = self.layout().contentsMargins()
         screen = self.screen().availableGeometry()
+        if self.path_columns:
+            # The paths share the width left by the other columns
+            header = table.horizontalHeader()
+            for col in range(table.columnCount()):
+                header.setSectionResizeMode(
+                    col, QHeaderView.Stretch if col in self.path_columns
+                    else QHeaderView.ResizeToContents)
+            if self.width_hint:
+                width = self.width_hint - margins.left() - margins.right()
         self.resize(min(width + margins.left() + margins.right(),
                         int(0.9 * screen.width())),
                     min(height + margins.top() + margins.bottom(),
