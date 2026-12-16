@@ -53,6 +53,12 @@ Features
 
   ![ring](figs/ring_method.png)
 
+- **Manual center finding**: Tools for visually determining the center of rotation 
+  using sinograms, projections, reconstructed slices, or vertical slices when 
+  automated methods are unreliable due to motion artifacts, uncorrected distortions, 
+  blurry images, or missing angles. Supports both standard and half-acquisition scans.
+
+  ![center_finding](figs/center_finding.png)
 
 - **Vertical reconstruction**, a distinctive Algotom feature: reconstruct
   vertical slices, along the rotation axis, directly from the projections,
