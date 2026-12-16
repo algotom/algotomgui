@@ -12,7 +12,7 @@ Distinctive design principles
 =============================
 There are many GUIs for processing tomographic data, some of which also support workflow design. However, AlgotomGUI has 
 several distinctive features:
-- Simple yet flexible. It supports HDF/NXS files with different naming conventions, provides built-in workflows, and allows users   
+- Simple yet flexible. It supports HDF/NXS files with different naming conventions, provides built-in workflows, and allows users 
   to add custom Python workflows. Users can run workflows locally or on a Slurm cluster through the same GUI.
 - Reproducible workflows. Workflows and parameters are saved as Python scripts and JSON files, allowing users to rerun them outside 
   the GUI, locally or on a cluster.
@@ -21,6 +21,7 @@ several distinctive features:
   the beam (e.g., battery layers).
 - Easy access to well-known but less commonly used methods. Distortion correction and half-acquisition reconstruction can be 
   performed with just a few clicks.
+- Preview results as soon as they are available using TIFF output or HDF5's SWMR feature.
 - Easy batch processing. Processing multiple datasets, managing workflows, and handling checkpoints are straightforward.
 - "Drinking your own champagne." The developer is also an active user of the software, helping to keep it practical and close to 
   users' needs.
@@ -45,14 +46,28 @@ Features
   downsampling, zinger and ring removal, phase filter, automatic or manual
   center finding, and FBP/DFI/Gridrec and other Algotom methods, on CPU or
   GPU. Standard (180°) and half-acquisition (360°) scans are supported.
+
+  ![slice](figs/slice_reconstruction.png)
+
+- **Flexible selection** and combination of ring removal methods.
+
+  ![ring](figs/ring_method.png)
+
+
 - **Vertical reconstruction**, a distinctive Algotom feature: reconstruct
   vertical slices, along the rotation axis, directly from the projections,
   without reconstructing the full volume first (Algotom's `vertrec`
-  module). It is a fast way to view a sample along its height, check the
-  whole scan for alignment or artifacts, or extract just the vertical
-  sections of interest from very large datasets, saving time and storage.
+  module). It is a fast way to view a sample along its height, or extract just the vertical
+  sections of interest from large datasets or thin samples, saving time and storage. This feature also 
+  simplifies the processing of limited-angle tomography data.
+
+  ![ver_rec](figs/vertical_reconstruction.png)
+
 - **Parameter tuning and comparison**: reconstruct one slice with a range of
   values of a parameter, and compare up to 8 datasets side by side.
+ 
+  ![tuning](figs/tuning.png)
+
 - **Data reduction**: crop, rescale (8/16-bit), downsample and reslice
   volumes; output to HDF, tif or MetaImage (`.mhd`, e.g. for Avizo,
   Dragonfly).
@@ -61,20 +76,22 @@ Features
   cluster over SSH. Your own Python scripts (with or without `argparse`)
   can be run as jobs too.
 
+  ![workflow](figs/workflow.png)
+
 ## Installation
 
 Python 3.10 or newer is required.
 
-From PyPI:
+Using pip:
 
 ```bash
 pip install algotomgui
 ```
 
-From conda-forge:
+Using conda:
 
 ```bash
-conda install -c conda-forge algotomgui
+conda install -c algotom algotomgui
 ```
 
 From source:
