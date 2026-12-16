@@ -21,6 +21,8 @@ class ParameterTuning(FewSlicesRecon, ParameterTuningUI):
 
     # Configurations of a slice reconstruction load too (steps, inputs)
     ACCEPTED_WORKFLOWS = ("parameter_tuning", "few_slices")
+    # Parameter selected at start
+    DEFAULT_TARGET = "phase_filter.ratio"
 
     def __init__(self):
         super().__init__()
@@ -50,6 +52,8 @@ class ParameterTuning(FewSlicesRecon, ParameterTuningUI):
         for target, (label, _kind, _choices) in self.targets.items():
             self.combo_param.addItem(label, target)
         index = self.combo_param.findData(key)
+        if index < 0:
+            index = self.combo_param.findData(self.DEFAULT_TARGET)
         self.combo_param.setCurrentIndex(max(index, 0))
         self.combo_param.blockSignals(False)
         self.on_target_changed()
