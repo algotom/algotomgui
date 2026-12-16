@@ -17,7 +17,8 @@ from PySide6.QtCore import (Qt, QRect, QRectF, Signal, QTimer, QObject, QEvent,
                            QSignalBlocker, QDir, QFileInfo, QModelIndex)
 from PySide6.QtGui import (QFont, QColor, QPalette, QFontDatabase, QIcon,
                            QFontMetrics, QSyntaxHighlighter,
-                           QTextCharFormat)
+                           QTextCharFormat, QTextCursor, QTextDocument,
+                           QKeySequence, QShortcut)
 from PySide6.QtWidgets import (QTableWidget, QTableWidgetItem, QMenu,
                                QApplication, QMainWindow, QWidget,
                                QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
@@ -1131,6 +1132,170 @@ class MiniHighlighter(QSyntaxHighlighter):
             self.setFormat(mm.start(), mm.end() - mm.start(), self.f_info)
 
 
+class TextFindBar(QWidget):
+    """Find bar of a read-only text view: hidden until Find... (right-click
+    menu) or Ctrl+F. Enter: next match, Shift+Enter: previous, Esc: close.
+    All the matches are highlighted; the current one stronger."""
+
+    MAX_MATCHES = 10000
+    ALL_COLOR = QColor(255, 220, 0, 90)
+    CURRENT_COLOR = QColor(255, 140, 0, 170)
+
+    def __init__(self, editor, parent=None):
+        super().__init__(parent)
+        self.editor = editor
+        self.matches = []
+        self.current = -1
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(util.UI_SPACING_M)
+        layout.addWidget(QLabel("Find:"))
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("Text to find")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(lambda _t: self.search())
+        self.edit.installEventFilter(self)
+        layout.addWidget(self.edit, 1)
+        self.btn_previous = QPushButton("Previous")
+        self.btn_previous.setToolTip("Previous match (Shift+Enter)")
+        self.btn_previous.clicked.connect(self.find_previous)
+        self.btn_next = QPushButton("Next")
+        self.btn_next.setToolTip("Next match (Enter)")
+        self.btn_next.clicked.connect(self.find_next)
+        self.chk_case = QCheckBox("Match case")
+        self.chk_case.toggled.connect(lambda _c: self.search())
+        self.lbl_count = QLabel("")
+        self.lbl_count.setMinimumWidth(90)
+        btn_close = QPushButton("Close")
+        btn_close.setToolTip("Close the find bar (Esc)")
+        btn_close.clicked.connect(self.close_bar)
+        for widget in (self.btn_previous, self.btn_next, self.chk_case,
+                       self.lbl_count, btn_close):
+            layout.addWidget(widget)
+        self.hide()
+        editor.setContextMenuPolicy(Qt.CustomContextMenu)
+        editor.customContextMenuRequested.connect(self.show_menu)
+        editor.textChanged.connect(self.on_text_changed)
+        shortcut = QShortcut(QKeySequence.Find, editor)
+        shortcut.setContext(Qt.WidgetShortcut)
+        shortcut.activated.connect(self.open_bar)
+
+    def build_menu(self):
+        menu = self.editor.createStandardContextMenu()
+        menu.addSeparator()
+        action = menu.addAction("Find...", self.open_bar)
+        action.setShortcut(QKeySequence.Find)
+        return menu
+
+    def show_menu(self, pos):
+        menu = self.build_menu()
+        menu.exec(self.editor.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def open_bar(self):
+        """Show the bar; the text selected in the view is searched."""
+        selected = self.editor.textCursor().selectedText()
+        self.show()
+        if selected and "\u2029" not in selected:
+            self.edit.setText(selected)
+        else:
+            self.search()
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def close_bar(self):
+        self.hide()
+        self.matches, self.current = [], -1
+        self.editor.setExtraSelections([])
+        self.editor.setFocus()
+
+    def eventFilter(self, obj, event):
+        if obj is self.edit and event.type() == QEvent.KeyPress:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                if event.modifiers() & Qt.ShiftModifier:
+                    self.find_previous()
+                else:
+                    self.find_next()
+                return True
+            if event.key() == Qt.Key_Escape:
+                self.close_bar()
+                return True
+        return super().eventFilter(obj, event)
+
+    def on_text_changed(self):
+        # A new file in the view: the matches of the new text
+        if not self.isHidden():
+            self.search(from_start=True)
+
+    def find_matches(self, text):
+        flags = QTextDocument.FindFlag(0)
+        if self.chk_case.isChecked():
+            flags |= QTextDocument.FindCaseSensitively
+        document = self.editor.document()
+        matches = []
+        cursor = document.find(text, 0, flags)
+        while not cursor.isNull() and len(matches) < self.MAX_MATCHES:
+            matches.append((cursor.selectionStart(), cursor.selectionEnd()))
+            cursor = document.find(text, cursor, flags)
+        return matches
+
+    def search(self, from_start=False):
+        """Find all the matches; go to the first one from the cursor."""
+        text = self.edit.text()
+        self.matches = self.find_matches(text) if text else []
+        if not self.matches:
+            self.current = -1
+            self.show_matches()
+            return
+        start = 0 if from_start else \
+            self.editor.textCursor().selectionStart()
+        self.current = next((i for i, (s, _e) in enumerate(self.matches)
+                             if s >= start), 0)
+        self.show_matches()
+
+    def find_next(self):
+        self.step(1)
+
+    def find_previous(self):
+        self.step(-1)
+
+    def step(self, direction):
+        if not self.matches:
+            self.search()
+            if not self.matches:
+                return
+        self.current = (self.current + direction) % len(self.matches)
+        self.show_matches()
+
+    def show_matches(self):
+        text = self.edit.text()
+        selections = []
+        for i, (start, end) in enumerate(self.matches):
+            selection = QTextEdit.ExtraSelection()
+            cursor = QTextCursor(self.editor.document())
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
+            selection.cursor = cursor
+            selection.format.setBackground(
+                self.CURRENT_COLOR if i == self.current else self.ALL_COLOR)
+            selections.append(selection)
+        self.editor.setExtraSelections(selections)
+        if self.current >= 0:
+            start, end = self.matches[self.current]
+            cursor = self.editor.textCursor()
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
+            self.editor.setTextCursor(cursor)
+            self.editor.ensureCursorVisible()
+            more = "+" if len(self.matches) >= self.MAX_MATCHES else ""
+            self.lbl_count.setText(
+                f"{self.current + 1} of {len(self.matches)}{more}")
+        else:
+            self.lbl_count.setText("Not found" if text else "")
+        for button in (self.btn_previous, self.btn_next):
+            button.setEnabled(bool(self.matches))
+
+
 # ---------------------------------------------------------------------------
 # Base tab: widget and plot helpers
 # ---------------------------------------------------------------------------
@@ -1651,7 +1816,16 @@ class BrowserTabUI(BaseTab):
         self.text_preview = QPlainTextEdit()
         self.text_preview.setReadOnly(True)
         self.text_preview.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.preview.addWidget(self.text_preview)
+        self.text_preview.setToolTip("Right-click (or Ctrl+F) to find a "
+                                     "text in the file.")
+        text_page = QWidget()
+        text_layout = QVBoxLayout(text_page)
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(util.UI_SPACING_M)
+        self.text_find = TextFindBar(self.text_preview)
+        text_layout.addWidget(self.text_find)
+        text_layout.addWidget(self.text_preview, 1)
+        self.preview.addWidget(text_page)
         image_page = QWidget()
         image_layout = QVBoxLayout(image_page)
         image_layout.setContentsMargins(0, 0, 0, 0)

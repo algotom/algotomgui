@@ -323,6 +323,39 @@ class BrowserToolsTest(unittest.TestCase):
         self.assertIsNone(self.tab.highlighter)
         self.assertEqual(self.colors_of(0, ["import"]), {})
 
+    def test_find_in_text_preview(self):
+        folder = self.folder.name
+        path = os.path.join(folder, "notes.txt")
+        with open(path, "w") as file:
+            file.write("alpha beta\nBeta gamma\nbeta\n")
+        self.tab.preview_text(path)
+        bar = self.tab.text_find
+        self.assertTrue(bar.isHidden())
+        # Find... in the right-click menu opens the bar
+        menu = bar.build_menu()
+        find = [a for a in menu.actions() if a.text() == "Find..."]
+        self.assertEqual(len(find), 1)
+        find[0].trigger()
+        menu.deleteLater()
+        self.assertFalse(bar.isHidden())
+        bar.edit.setText("beta")
+        self.assertEqual(len(bar.matches), 3)
+        self.assertEqual(bar.lbl_count.text(), "1 of 3")
+        bar.find_next()
+        cursor = self.tab.text_preview.textCursor()
+        self.assertEqual(cursor.selectedText(), "Beta")
+        bar.find_previous()
+        bar.find_previous()
+        self.assertEqual(bar.lbl_count.text(), "3 of 3")
+        bar.chk_case.setChecked(True)
+        self.assertEqual(len(bar.matches), 2)
+        bar.edit.setText("delta")
+        self.assertEqual(bar.lbl_count.text(), "Not found")
+        self.assertFalse(bar.btn_next.isEnabled())
+        bar.close_bar()
+        self.assertTrue(bar.isHidden())
+        self.assertEqual(self.tab.text_preview.extraSelections(), [])
+
     def test_edit_python_and_text_files(self):
         from PySide6.QtWidgets import QDialog, QFileDialog
         folder = self.folder.name

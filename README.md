@@ -28,7 +28,8 @@ several distinctive features:
 Features
 ========
 
-- **Data browser**: browse folders; preview images, HDF/NeXus, MetaImage (`.mhd`/`.raw`) and text files; inspect HDF trees; 
+- **Data browser**: browse folders; preview images, HDF/NeXus, MetaImage (`.mhd`/`.raw`) and text files (right-click
+  **Find...** or Ctrl+F to search the text); inspect HDF trees;
   convert tif stacks to HDF and HDF slices to tif; edit Python scripts.
 
   ![data_browser](figs/data_browser.png)
