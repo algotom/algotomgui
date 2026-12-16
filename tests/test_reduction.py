@@ -292,6 +292,18 @@ class DataReductionTest(unittest.TestCase):
             tab.remember_folder("data", root)
 
             def run(dialog):
+                # Expand all: the folders and their sub-folders (files
+                # shown); Collapse all
+                dialog.expand_all()
+                self.assertEqual(dialog.tree.topLevelItem(0).text(0),
+                                 "empty")
+                scan = dialog.tree.topLevelItem(1)
+                self.assertTrue(scan.isExpanded())
+                self.assertTrue(scan.child(0).isExpanded())
+                self.assertEqual(scan.child(0).child(0).text(0),
+                                 "full_reconstruction.hdf")
+                dialog.collapse_all()
+                self.assertFalse(scan.isExpanded())
                 # Items of different folders (as Ctrl+click), expanded
                 dialog.select_paths(by_name)
                 self.assertIn("2 dataset(s) selected",
