@@ -49,8 +49,8 @@ class ComparisonViewerTest(unittest.TestCase):
 
     def test_several_datasets_synchronized(self):
         tab = self.tab
-        # Several files at once, and a tif file (its folder)
-        tab.add_paths(self.paths + [os.path.join(self.tifs, "img_2.tif")])
+        # Several files at once, and a folder of tif files
+        tab.add_paths(self.paths + [self.tifs])
         self.assertEqual(len(tab.datasets), 4)
         self.assertEqual(tab.table.rowCount(), 4)
         # The shortest dataset gives the range
@@ -74,6 +74,42 @@ class ComparisonViewerTest(unittest.TestCase):
         tab.levels_timer.stop()
         tab.apply_histogram_levels()
         self.assertEqual({d.levels for d in tab.datasets}, {(0.1, 0.5)})
+        # One profile and one histogram shown when synchronizing (All by
+        # default); the contrast still applies to all the images
+        self.assertEqual(tab.combo_profile.currentText(), "All")
+        self.assertEqual(tab.combo_histogram.currentText(), "All")
+        self.assertFalse(tab.combo_profile.isHidden())
+        self.assertFalse(tab.combo_histogram.isHidden())
+        def plotted(curves):
+            return [c.getData()[0] is not None and len(c.getData()[0]) > 0
+                    for c in curves]
+
+        tab.combo_profile.setCurrentIndex(2)
+        tab.combo_histogram.setCurrentIndex(3)
+        self.assertEqual(plotted(tab.profile_curves),
+                         [False, True, False, False])
+        self.assertEqual(plotted(tab.histogram_curves),
+                         [False, False, True, False])
+        tab.histogram.item.setLevels(0.2, 0.6)
+        tab.levels_timer.stop()
+        tab.apply_histogram_levels()
+        self.assertEqual({d.levels for d in tab.datasets}, {(0.2, 0.6)})
+        # Not synchronizing: a contrast per image, no Show list
+        tab.check_sync.setChecked(False)
+        self.assertTrue(tab.combo_histogram.isHidden())
+        self.assertFalse(tab.combo_contrast.isHidden())
+        tab.check_sync.setChecked(True)
+        self.assertEqual(tab.combo_profile.currentText(), "All")
+
+    def test_tif_file_alone(self):
+        tab = self.tab
+        path = os.path.join(self.tifs, "img_2.tif")
+        tab.add_paths([path])
+        dataset = tab.datasets[0]
+        self.assertEqual(dataset.size, 1)
+        self.assertEqual(dataset.path, os.path.abspath(path))
+        tab.show_dataset(dataset)
+        np.testing.assert_allclose(dataset.image, util.read_image(path))
 
     def test_independent_contrast_key_and_removal(self):
         tab = self.tab

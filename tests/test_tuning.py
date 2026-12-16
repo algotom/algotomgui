@@ -64,6 +64,8 @@ class ParameterTuningTest(unittest.TestCase):
     def test_targets_values_configuration_and_run(self):
         tab = ParameterTuning()
         try:
+            self.assertEqual(tab.combo_param.currentData(),
+                             "phase_filter.ratio")
             tab.set_input("metadata", self.paths["metadata"])
             tab.set_input("flat", self.paths["flat"])
             tab.check_gpu.setChecked(False)

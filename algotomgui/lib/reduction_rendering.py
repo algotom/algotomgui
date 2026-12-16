@@ -417,7 +417,8 @@ class DataReductionUI(BaseTab):
         self.stats_table.setHorizontalHeaderLabels(STAT_COLUMNS)
         self.stats_table.verticalHeader().hide()
         self.stats_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.stats_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        # A click selects that value only (not its row)
+        self.stats_table.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.stats_table.verticalHeader().setDefaultSectionSize(
             util.BTN_H - 4)
         header = self.stats_table.horizontalHeader()

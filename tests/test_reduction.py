@@ -225,6 +225,11 @@ class DataReductionTest(unittest.TestCase):
             self.wait(tab)
             # Two datasets and the Global row
             self.assertEqual(tab.stats_table.rowCount(), 3)
+            # A click selects that value only
+            tab.stats_table.setCurrentCell(1, 2)
+            self.assertEqual(
+                [(i.row(), i.column())
+                 for i in tab.stats_table.selectedIndexes()], [(1, 2)])
             tab.use_statistics()
             self.assertTrue(tab.check_global.isChecked())
             self.assertAlmostEqual(float(tab.edit_max.text()),

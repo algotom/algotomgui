@@ -86,7 +86,8 @@ class ComparisonViewerUI(BaseTab):
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.table.setToolTip(
             "Datasets compared: an HDF/nxs file (2D or 3D dataset), a folder "
-            "of tif files, or an image file (its folder, starting at it). "
+            "of tif files, or an image file (tif or other: that image "
+            "alone). "
             "Choose the HDF key in its list; x removes a dataset.")
         grid.addWidget(self.table, 0, 0, 3, 1)
         grid.setColumnStretch(0, 1)
@@ -150,12 +151,11 @@ class ComparisonViewerUI(BaseTab):
         self.profile_dialog.setSizeGripEnabled(False)
         layout = QVBoxLayout(self.profile_dialog)
         row = QHBoxLayout()
-        self.lbl_profile = QLabel("Profile: all images")
+        self.lbl_profile = QLabel("Profile")
         row.addWidget(self.lbl_profile)
         self.combo_profile = self.make_combo(
-            ("All",), tip="Image(s) whose profile is plotted when not "
-            "synchronizing (useful when their intensity ranges differ).")
-        self.combo_profile.hide()
+            ("All",), tip="Image(s) whose profile is plotted: all, or one "
+            "(useful when their intensity ranges differ).")
         row.addWidget(self.combo_profile)
         row.addStretch(1)
         layout.addLayout(row)
@@ -178,6 +178,13 @@ class ComparisonViewerUI(BaseTab):
             "synchronizing.")
         self.combo_contrast.hide()
         row.addWidget(self.combo_contrast)
+        self.lbl_histogram_show = QLabel("Show")
+        row.addWidget(self.lbl_histogram_show)
+        self.combo_histogram = self.make_combo(
+            ("All",), tip="Image(s) whose histogram is plotted when "
+            "synchronizing: all, or one; the contrast set applies to all "
+            "the images.")
+        row.addWidget(self.combo_histogram)
         row.addStretch(1)
         layout.addLayout(row)
         self.histogram = self.make_histogram("horizontal")

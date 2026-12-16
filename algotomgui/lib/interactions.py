@@ -90,7 +90,7 @@ TAB_TIPS = {
     ],
     "Comparison viewer": [
         "View up to 8 datasets side by side: HDF files, tif folders, "
-        "images.",
+        "images (a tif file: that image alone).",
         "<b>Add...</b> (several at once), or Data browser right-click "
         "<b>Add to Comparison viewer</b>.",
         "<b>Synchronizing</b>: same slice, zoom and contrast for all; "
