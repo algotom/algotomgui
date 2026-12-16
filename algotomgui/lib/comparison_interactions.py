@@ -43,8 +43,8 @@ class Dataset:
 
 def open_dataset(path, key=None):
     """(stack, index, key, keys) of a path: an HDF/nxs file (2D or 3D
-    dataset), a folder of tif files, a tif file (its folder, from it) or
-    another image file."""
+    dataset), a folder of tif files, or an image file (tif or other, that
+    image alone)."""
     lower = path.lower()
     if os.path.isdir(path):
         return util.TomoStack(path), 0, "", []
@@ -55,13 +55,6 @@ def open_dataset(path, key=None):
         key = key if key in keys else util.guess_data_key(keys) or keys[0]
         return util.TomoStack(path, key, allow_single_image=True), 0, key, \
             keys
-    if lower.endswith(util.TIF_EXT):
-        folder = os.path.dirname(os.path.abspath(path))
-        stack = util.TomoStack(folder)
-        names = [os.path.abspath(f) for f in stack.files]
-        index = names.index(os.path.abspath(path)) \
-            if os.path.abspath(path) in names else 0
-        return stack, index, "", []
     if lower.endswith(util.IMAGE_EXT):
         return util.TomoStack(path, allow_single_image=True), 0, "", []
     raise ValueError(f"Not an image, HDF/nxs file or folder: {path}")
@@ -87,6 +80,8 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
         self.combo_profile.currentIndexChanged.connect(
             lambda _i: self.update_profiles())
         self.combo_contrast.currentIndexChanged.connect(
+            lambda _i: self.update_histogram())
+        self.combo_histogram.currentIndexChanged.connect(
             lambda _i: self.update_histogram())
         self.levels_timer = QTimer(self)
         self.levels_timer.setSingleShot(True)
@@ -220,6 +215,7 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
             dataset.panel.set_number(number)
         labels = [f"Image {n + 1}" for n in range(len(self.datasets))]
         for combo, items in ((self.combo_profile, ["All"] + labels),
+                             (self.combo_histogram, ["All"] + labels),
                              (self.combo_contrast, labels)):
             current = combo.currentIndex()
             combo.blockSignals(True)
@@ -335,13 +331,16 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
         if self.disable_sync_if_mismatched():
             return
         synchronized = self.synchronized()
-        self.lbl_profile.setText("Profile: all images" if synchronized
-                                 else "Profile")
-        self.combo_profile.setVisible(not synchronized)
         self.lbl_contrast.setText("Contrast: all images" if synchronized
                                   else "Contrast")
         self.combo_contrast.setVisible(not synchronized)
+        for widget in (self.lbl_histogram_show, self.combo_histogram):
+            widget.setVisible(synchronized)
         if synchronized:
+            # All the profiles and histograms when synchronizing starts
+            for combo in (self.combo_profile, self.combo_histogram):
+                with QSignalBlocker(combo):
+                    combo.setCurrentIndex(0)
             source = self.contrast_source()
             self.shared_levels = source.levels if source else None
         self.update_slider_ranges()
@@ -441,7 +440,9 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
             curve.setData([], [])
         shown = self.shown()
         if self.synchronized():
-            sources = shown
+            choice = self.combo_histogram.currentIndex()
+            sources = shown if choice <= 0 else \
+                [d for d in self.datasets[choice - 1:choice] if d in shown]
             limits = self.shared_levels
         else:
             source = self.contrast_source()
@@ -526,7 +527,7 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
 
     def profile_datasets(self):
         choice = self.combo_profile.currentIndex()
-        if self.synchronized() or choice <= 0:
+        if choice <= 0:
             return self.datasets
         return self.datasets[choice - 1:choice]
 
