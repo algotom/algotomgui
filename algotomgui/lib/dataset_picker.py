@@ -9,8 +9,9 @@ import os
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
-                               QFileDialog, QGridLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
+                               QDialogButtonBox, QFileDialog, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
@@ -22,6 +23,9 @@ from algotomgui.lib.recon_rendering import LABEL_W
 VOLUMES = ("hdf", "tif")
 IMAGES = ("hdf", "tif", "image")
 SIDE_W = 92
+# Levels of folders opened by Expand all (read when expanded: the full
+# depth could take long on large trees)
+EXPAND_DEPTH = 2
 
 
 def name_filters(kinds):
@@ -133,7 +137,19 @@ class DatasetPicker(QDialog):
             button.setMinimumWidth(100)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(util.UI_SPACING_L)
+        self.btn_expand = self.side_button(
+            "Expand all", f"Expand the folders shown and their sub-folders "
+            f"({EXPAND_DEPTH} levels) to see their files.", self.expand_all)
+        self.btn_collapse = self.side_button(
+            "Collapse all", "Collapse all the folders.", self.collapse_all)
+        for button in (self.btn_expand, self.btn_collapse):
+            button.setFixedWidth(max(SIDE_W, button.sizeHint().width()))
+            bottom.addWidget(button)
+        bottom.addStretch(1)
+        bottom.addWidget(buttons)
+        layout.addLayout(bottom)
         self.resize(900, 640)
         self.set_root(folder if folder and os.path.isdir(folder)
                       else util.default_folder())
@@ -247,6 +263,28 @@ class DatasetPicker(QDialog):
             # Expanding is done by the tree; a folder without sub-folders
             # is shown alone (its files)
             QTimer.singleShot(0, lambda: self.set_root(path))
+
+    def expand_all(self):
+        """Expand the folders shown, EXPAND_DEPTH levels deep."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.tree.setUpdatesEnabled(False)
+        try:
+            items = [self.tree.topLevelItem(i)
+                     for i in range(self.tree.topLevelItemCount())]
+            for _level in range(EXPAND_DEPTH):
+                # Folders: their children (or placeholder) make them
+                # expandable; expanding reads them
+                folders = [i for i in items if i.childCount()]
+                for item in folders:
+                    item.setExpanded(True)
+                items = [item.child(i) for item in folders
+                         for i in range(item.childCount())]
+        finally:
+            self.tree.setUpdatesEnabled(True)
+            QApplication.restoreOverrideCursor()
+
+    def collapse_all(self):
+        self.tree.collapseAll()
 
     # Selection
     def selected_paths(self):
