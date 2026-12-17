@@ -2,6 +2,7 @@ import gc
 import json
 import glob
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -402,9 +403,12 @@ class FewSlicesCoreTest(unittest.TestCase):
                              cwd=folder, env=env, capture_output=True,
                              text=True, timeout=300)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        lines = run.stdout.strip().splitlines()
-        self.assertTrue(lines[0].startswith("Started: "))
-        self.assertTrue(lines[-1].startswith("Ended (completed): "))
+        # Libraries may print color codes (e.g. a reset at exit) in IDEs
+        text = re.sub(r"\x1b\[[0-9;]*m", "", run.stdout)
+        lines = [line for line in text.strip().splitlines() if line.strip()]
+        self.assertTrue(lines[0].startswith("Started: "), run.stdout)
+        self.assertTrue(lines[-1].startswith("Ended (completed): "),
+                        repr(run.stdout[-500:]))
         run_folder = next(line for line in lines
                           if line.startswith("Output: "))[len("Output: "):]
         self.assertEqual(sorted(os.listdir(run_folder)),
