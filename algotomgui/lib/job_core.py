@@ -14,6 +14,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 from datetime import datetime
 
 import algotomgui.lib.recon_core as core
@@ -112,11 +113,31 @@ def save_job_list(path, job_list):
     file)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     job_list = dict(job_list, saved=now())
-    tmp_path = f"{path}.tmp"
-    with open(tmp_path, "w") as file:
-        json.dump(job_list, file, indent=2)
-        file.write("\n")
-    os.replace(tmp_path, path)
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=os.path.basename(path) + ".", suffix=".tmp",
+        dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        with os.fdopen(fd, "w") as file:
+            # mkstemp makes the file private: keep the list's permissions
+            # (it is shared with the group in the proposal folder)
+            try:
+                mode = os.stat(path).st_mode & 0o777
+            except OSError:
+                umask = os.umask(0)
+                os.umask(umask)
+                mode = 0o666 & ~umask
+            os.chmod(tmp_path, mode)
+            json.dump(job_list, file, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def upgrade_job_list(old):
@@ -1231,6 +1252,10 @@ def sbatch_script(job_name, run_folder, script, slurm):
     the compute nodes)."""
     hours, minutes = int(slurm["hours"]), int(slurm["minutes"])
     name = re.sub(r"[^\w.-]+", "_", job_name) or "job"
+    # The paths are quoted in the script (folders with spaces)
+    if '"' in run_folder or "\n" in run_folder or "\r" in run_folder:
+        raise ValueError(f"Run folder not usable in a batch script (a "
+                         f"double quote or a line break): {run_folder!r}")
     lines = ["#!/bin/bash",
              f"#SBATCH --job-name={name}",
              "#SBATCH --nodes=1",
@@ -1238,16 +1263,17 @@ def sbatch_script(job_name, run_folder, script, slurm):
              f"#SBATCH --cpus-per-task={int(slurm['cpus'])}",
              f"#SBATCH --mem={int(slurm['memory_gb'])}G",
              f"#SBATCH --time={hours:02d}:{minutes:02d}:00",
-             f"#SBATCH --output={run_folder}/{rutil.RUN_LOG}",
-             f"#SBATCH --chdir={run_folder}"]
+             f'#SBATCH --output="{run_folder}/{rutil.RUN_LOG}"',
+             f'#SBATCH --chdir="{run_folder}"']
     if slurm.get("partition"):
         lines.append(f"#SBATCH --partition={slurm['partition']}")
     if slurm.get("qos"):
         lines.append(f"#SBATCH --qos={slurm['qos']}")
     if slurm.get("gpu"):
         lines.append("#SBATCH --gres=gpu:1")
+    # The Slurm Python as typed (e.g. ~/env/bin/python); the script quoted
     lines += ["", 'echo "Slurm job $SLURM_JOB_ID on $(hostname)"',
-              f"{slurm['python']} -u {script}", ""]
+              f"{slurm['python']} -u {shlex.quote(script)}", ""]
     return "\n".join(lines)
 
 

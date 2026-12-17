@@ -8,7 +8,8 @@ import threading
 import traceback
 import warnings
 
-from PySide6.QtCore import (QObject, QtMsgType, Signal, qInstallMessageHandler)
+from PySide6.QtCore import (QObject, Qt, QtMsgType, Signal,
+                            qInstallMessageHandler)
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 # Qt messages that are not useful to users (e.g. of the offscreen platform)
@@ -26,7 +27,9 @@ class MessageRelay(QObject):
         self.status_func = status_func
         self.parent_func = parent_func
         self.warning.connect(self.show_warning)
-        self.error.connect(self.show_error)
+        # Queued: the dialog's event loop doesn't run inside the failing
+        # handler (e.g. sys.excepthook)
+        self.error.connect(self.show_error, Qt.QueuedConnection)
         self.saved = None
         self.dialog_open = False
 

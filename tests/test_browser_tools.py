@@ -658,5 +658,96 @@ class BrowserToolsTest(unittest.TestCase):
         np.testing.assert_allclose(tab.preview_shown, self.proj[:, 2])
         self.assertEqual(tab.lbl_flat_info.text(), "")
 
+
+class SharedUiFixesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_context_menus_of_unreadable_folders(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QMenu
+        import algotomgui.lib.interactions as inter
+        folder = self.folder.name
+        os.mkdir(os.path.join(folder, "sub"))
+        with open(os.path.join(folder, "a.txt"), "w") as file:
+            file.write("x")
+        tab = BrowserTab(folder)
+
+        class Menu(QMenu):
+            def exec(self, *_args):
+                return None
+        try:
+            tab.load_in_viewer = tab.compare_func = lambda *a: None
+            item = tab.tree.topLevelItem(0)
+            tab.list_files.addItem("a.txt")
+            with mock.patch.object(inter.util, "find_files",
+                                   side_effect=PermissionError("denied")), \
+                    mock.patch.object(inter, "QMenu", Menu), \
+                    mock.patch.object(tab.tree, "itemAt",
+                                      return_value=item):
+                tab.on_tree_context_menu(QPointF(0, 0).toPoint())
+                tab.on_file_context_menu(QPointF(0, 0).toPoint())
+                self.assertEqual(tab.loadable_as(folder), [])
+            # Paths on different drives (Windows): no common path
+            with mock.patch.object(inter.os.path, "commonpath",
+                                   side_effect=ValueError("drives")), \
+                    mock.patch.object(inter.rutil, "SETTINGS",
+                                      {"output_base": folder}):
+                tab.exec_output_check = lambda box: None
+                self.assertTrue(tab.check_output_base())
+        finally:
+            delete_widget(tab)
+
+    def test_editor_keeps_latin1_and_bom(self):
+        from algotomgui.lib.script_editor import ScriptEditor
+        folder = self.folder.name
+        latin = os.path.join(folder, "latin.py")
+        data = "# caf\xe9 \xb5m\r\nx = 1\r\n".encode("latin-1")
+        with open(latin, "wb") as file:
+            file.write(data)
+        bom = os.path.join(folder, "bom.py")
+        with open(bom, "wb") as file:
+            file.write(b"\xef\xbb\xbfy = '\xc3\xa9'\n")
+        for path, expected in ((latin, data),
+                               (bom, b"\xef\xbb\xbfy = '\xc3\xa9'\n")):
+            dialog = ScriptEditor(None, path)
+            try:
+                self.assertIsNone(dialog.syntax_error)
+                self.assertTrue(dialog.save())
+            finally:
+                delete_widget(dialog)
+            with open(path, "rb") as file:
+                self.assertEqual(file.read(), expected)
+        from algotomgui.lib.script_editor import check_syntax
+        self.assertIsNone(check_syntax("\ufeffx = 1\n", "a.py"))
+
+    def test_enter_in_picker_folder_field_doesnt_accept(self):
+        from PySide6.QtTest import QTest
+        from algotomgui.lib.dataset_picker import DatasetPicker
+        folder = self.folder.name
+        sub = os.path.join(folder, "sub")
+        os.mkdir(sub)
+        dialog = DatasetPicker(None, "Pick", folder)
+        try:
+            accepted = []
+            dialog.accepted.connect(lambda: accepted.append(True))
+            dialog.show()
+            dialog.edit_folder.setFocus()
+            dialog.edit_folder.setText(sub)
+            QTest.keyClick(dialog.edit_folder, Qt.Key_Return)
+            self.assertEqual(dialog.root, sub)
+            self.assertEqual(accepted, [])
+            self.assertTrue(dialog.isVisible())
+        finally:
+            delete_widget(dialog)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ reconstructed at several centers, run in worker threads.
 import csv
 import json
 import os
+import threading
 import time
 import numpy as np
 from PySide6.QtCore import QTimer
@@ -41,6 +42,8 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
         # Opened data (core.Source), reused while its parameters are the same
         self.source = None
         self.source_key = None
+        # Guards self.source between the worker and shutdown (main thread)
+        self.source_lock = threading.Lock()
         # Geometry of the shown alignment: (width, crop left, binning)
         self.align_geometry = None
         # Slices of the last run: {"row", "centers", "numbers" (written)}
@@ -182,14 +185,20 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
     def open_source(self, params, cancel_event):
         """The opened data for these parameters (in a worker thread)."""
         key = json.dumps(params, sort_keys=True)
-        if self.source is None or key != self.source_key:
-            if self.source is not None:
-                self.source.close()
-                self.source = None
-            self.source = core.Source(params, self.set_progress,
-                                      cancel_event)
-            self.source_key = key
-        return self.source
+        with self.source_lock:
+            if self.source is not None and key == self.source_key:
+                return self.source
+            old, self.source, self.source_key = self.source, None, None
+        if old is not None:
+            old.close()
+        source = core.Source(params, self.set_progress, cancel_event)
+        with self.source_lock:
+            # Shutdown already closed the loaded data: don't leak this one
+            if not self.closing:
+                self.source, self.source_key = source, key
+                return source
+        source.close()
+        raise core.Cancelled("Cancelled!")
 
     @staticmethod
     def row_of(source, index):
@@ -458,6 +467,7 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
         for line in self.process.new_lines():
             self.text_log.appendPlainText(line)
         code = self.process.returncode
+        stopped = self.stop_requested is not None
         self.process = None
         self.stop_requested = None
         self.set_running(False)
@@ -475,6 +485,9 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
             centers = self.slices["centers"]
             self.set_status(f"Reconstructed {len(centers)} slices, saved "
                             f"to {self.output_folder}.")
+            return
+        if stopped:
+            self.set_status(f"Stopped by the user (exit code {code}).")
             return
         text = (f"The script stopped (exit code {code}). See the log "
                 f"(run.log in {self.output_folder}).")
@@ -757,4 +770,5 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
         self.update_histogram()
 
     def loaded_datasets(self):
-        return [self.source] if self.source is not None else []
+        with self.source_lock:
+            return [self.source] if self.source is not None else []

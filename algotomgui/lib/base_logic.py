@@ -96,7 +96,7 @@ class BaseLogic:
 
         self.worker = threading.Thread(target=target, daemon=True)
         self.worker.start()
-        QTimer.singleShot(util.WORKER_POLL_MS,
+        QTimer.singleShot(util.WORKER_POLL_MS, self,
                           lambda: self.poll_worker(on_done))
 
     def set_progress(self, text):
@@ -119,7 +119,7 @@ class BaseLogic:
                         self.dialog_delay:
                     self.dialog.show()
             self.set_status(self.progress)
-            QTimer.singleShot(util.WORKER_POLL_MS,
+            QTimer.singleShot(util.WORKER_POLL_MS, self,
                               lambda: self.poll_worker(on_done))
             return
         if self.dialog is not None:

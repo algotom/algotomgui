@@ -1,8 +1,13 @@
 """
-SSH connection to a Slurm cluster (paramiko): keys first, then
-keyboard-interactive authentication (password, Duo).
+SSH connection to a Slurm cluster (paramiko). The server's host key is
+checked against ~/.ssh/known_hosts as ssh does: a new host is confirmed by
+the user and saved; a changed key is refused (it can then be removed as
+'ssh-keygen -R host' does). Then keys first, then keyboard-interactive
+authentication (password, Duo).
 """
 
+import base64
+import hashlib
 import os
 import shlex
 import socket
@@ -12,6 +17,8 @@ import time
 from algotomgui.lib.job_core import (SQUEUE_FORMAT, parse_jobs,
                                          parse_nodes, parse_sacct,
                                          parse_submitted)
+
+KNOWN_HOSTS = os.path.join("~", ".ssh", "known_hosts")
 
 
 def paramiko_module():
@@ -23,14 +30,130 @@ def paramiko_module():
     return paramiko
 
 
+class HostKeyError(ValueError):
+    """The server's host key is refused (reason: 'changed' or 'rejected'):
+    nothing was sent to it."""
+
+    def __init__(self, message, reason="rejected", host="", path=""):
+        super().__init__(message)
+        self.reason = reason
+        self.host = host
+        self.path = path
+
+
+def fingerprint(key):
+    """SHA256 fingerprint of a host key, as shown by ssh."""
+    digest = hashlib.sha256(key.asbytes()).digest()
+    return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+
+
+def known_host_keys(path, host):
+    """[(line number, key)] of the known_hosts entries of a host: plain or
+    hashed names, as ssh-keygen -R. Lines with markers (@revoked...) or
+    that can't be read are skipped (paramiko's HostKeys refuses the whole
+    file for one of them)."""
+    paramiko_module()
+    from paramiko.hostkeys import HostKeyEntry, HostKeys
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as file:
+            lines = file.read().splitlines()
+    except FileNotFoundError:
+        return out
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if not text or text.startswith(("#", "@")):
+            continue
+        try:
+            entry = HostKeyEntry.from_line(text, number)
+        except Exception:
+            continue
+        if entry is None or entry.key is None:
+            continue
+        for name in entry.hostnames:
+            if name == host or (name.startswith("|1|") and
+                                HostKeys.hash_host(host, name) == name):
+                out.append((number, entry.key))
+                break
+    return out
+
+
+def add_known_host(path, host, key):
+    """Append a host key to known_hosts (created private if new)."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    new = not os.path.exists(path)
+    with open(path, "a+", encoding="utf-8") as file:
+        file.seek(0)
+        text = file.read()
+        if text and not text.endswith("\n"):
+            file.write("\n")
+        file.write(f"{host} {key.get_name()} {key.get_base64()}\n")
+    if new and os.name == "posix":
+        os.chmod(path, 0o600)
+
+
+def remove_known_host(path, host):
+    """Remove a host's keys from known_hosts, as 'ssh-keygen -R host': the
+    lines naming it; the previous file is kept as known_hosts.old. Returns
+    the number of lines removed."""
+    numbers = {number for number, _key in known_host_keys(path, host)}
+    if not numbers:
+        return 0
+    with open(path, "rb") as file:
+        data = file.read()
+    kept = b"".join(line for number, line in enumerate(
+        data.splitlines(keepends=True), 1) if number not in numbers)
+    mode = os.stat(path).st_mode & 0o777
+    for name, content in ((path + ".old", data), (path + ".tmp", kept)):
+        with open(name, "wb") as file:
+            file.write(content)
+        if os.name == "posix":
+            os.chmod(name, mode)
+    os.replace(path + ".tmp", path)
+    return len(numbers)
+
+
+def check_host_key(path, host, key, confirm_func=None):
+    """Verify a server's host key before logging in: a known key passes; a
+    different one raises HostKeyError('changed'); for a new host,
+    confirm_func(host, key type, fingerprint) -> True saves it, else
+    HostKeyError('rejected')."""
+    entries = known_host_keys(path, host)
+    if any(known.asbytes() == key.asbytes() for _n, known in entries):
+        return
+    if entries:
+        number, known = entries[0]
+        raise HostKeyError(
+            f"WARNING: the host key of {host} has changed!\n"
+            f"Someone could be eavesdropping on the connection (man-in-the-"
+            f"middle attack), or the key was just changed (e.g. the machine "
+            f"was updated or reinstalled). Not connected: nothing was "
+            f"sent.\n\n"
+            f"Key sent by {host}: {key.get_name()} {fingerprint(key)}\n"
+            f"Known key ({path}, line {number}): {known.get_name()} "
+            f"{fingerprint(known)}\n\n"
+            f"Check the new key with your system administrator; if it is "
+            f"correct, remove the old one (ssh-keygen -R {host}) and connect "
+            f"again.", "changed", host, path)
+    if confirm_func is None or not confirm_func(host, key.get_name(),
+                                                fingerprint(key)):
+        raise HostKeyError(f"The host key of {host} was not accepted: not "
+                           f"connected.", "rejected", host, path)
+    add_known_host(path, host, key)
+
+
 class SlurmConnection:
     """prompt_func(title, instructions, [(prompt, echo)]) returns the
-    answers, or None to cancel."""
+    answers, or None to cancel. confirm_func(host, key type, fingerprint)
+    returns True to trust a host not in known_hosts yet."""
 
-    def __init__(self, host, user, prompt_func=None):
+    def __init__(self, host, user, prompt_func=None, confirm_func=None,
+                 known_hosts=None):
         self.host = host
         self.user = user
         self.prompt_func = prompt_func
+        self.confirm_func = confirm_func
+        self.known_hosts = os.path.expanduser(known_hosts or KNOWN_HOSTS)
         self.transport = None
         self.lock = threading.Lock()
 
@@ -44,13 +167,32 @@ class SlurmConnection:
         sock = socket.create_connection((self.host, 22), timeout=timeout)
         transport = paramiko.Transport(sock)
         try:
+            # The key types known for this host first, so that the server
+            # sends a key that can be checked (paramiko prefers ed25519,
+            # ssh's known_hosts often has ecdsa)
+            known = [key.get_name() for _n, key in known_host_keys(
+                self.known_hosts, self.host)]
+            if "ssh-rsa" in known:
+                known += ["rsa-sha2-512", "rsa-sha2-256"]
+            options = transport.get_security_options()
+            types = list(options.key_types)
+            preferred = [t for t in types if t in known]
+            if preferred:
+                options.key_types = preferred + [t for t in types
+                                                 if t not in preferred]
             transport.start_client(timeout=timeout)
+            # Before any password or key is sent
+            check_host_key(self.known_hosts, self.host,
+                           transport.get_remote_server_key(),
+                           self.confirm_func)
             self.authenticate(paramiko, transport)
             if not transport.is_authenticated():
                 raise ValueError("Authentication failed.")
         except Exception:
             transport.close()
             raise
+        # A dead connection is noticed (instead of waiting on it for hours)
+        transport.set_keepalive(30)
         self.transport = transport
 
     def authenticate(self, paramiko, transport):
@@ -100,7 +242,8 @@ class SlurmConnection:
         if not self.connected:
             raise ValueError("Not connected to the cluster.")
         with self.lock:
-            channel = self.transport.open_session()
+            # A dead connection fails here instead of waiting for an hour
+            channel = self.transport.open_session(timeout=timeout)
             try:
                 channel.settimeout(timeout)
                 channel.exec_command(command)

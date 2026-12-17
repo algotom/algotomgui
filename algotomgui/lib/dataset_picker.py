@@ -155,6 +155,15 @@ class DatasetPicker(QDialog):
                       else util.default_folder())
         self.update_count()
 
+    def keyPressEvent(self, event):
+        # Enter in the Folder field shows the folder (returnPressed), it
+        # doesn't also press the default Add button
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and \
+                self.focusWidget() is self.edit_folder:
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     @staticmethod
     def side_button(text, tip, callback):
         button = QPushButton(text)
@@ -194,7 +203,8 @@ class DatasetPicker(QDialog):
         """(folders, files) of a folder shown in the tree (no hidden ones;
         the files of the tab's kinds), in natural order."""
         try:
-            items = list(os.scandir(folder))
+            with os.scandir(folder) as it:
+                items = list(it)
         except OSError:
             return [], []
         dirs, files = [], []
@@ -241,7 +251,11 @@ class DatasetPicker(QDialog):
     def item_of(self, path):
         """The tree item of a path under the folder shown (its folders
         expanded), or None."""
-        rel = os.path.relpath(os.path.abspath(path), self.root)
+        try:
+            rel = os.path.relpath(os.path.abspath(path), self.root)
+        except ValueError:
+            # Another drive
+            return None
         if rel.startswith(".."):
             return None
         parent = self.tree.invisibleRootItem()
@@ -262,7 +276,7 @@ class DatasetPicker(QDialog):
         if path and os.path.isdir(path):
             # Expanding is done by the tree; a folder without sub-folders
             # is shown alone (its files)
-            QTimer.singleShot(0, lambda: self.set_root(path))
+            QTimer.singleShot(0, self, lambda: self.set_root(path))
 
     def expand_all(self):
         """Expand the folders shown, EXPAND_DEPTH levels deep."""

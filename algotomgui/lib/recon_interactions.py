@@ -940,6 +940,7 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
         for line in self.process.new_lines():
             self.text_log.appendPlainText(line)
         code = self.process.returncode
+        stopped = self.stop_requested is not None
         self.process = None
         self.stop_requested = None
         self.set_running(False)
@@ -956,6 +957,9 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
                     f"programs.")
         self.refresh_results(final=True)
         if code == 0:
+            return
+        if stopped:
+            self.set_status(f"Stopped by the user (exit code {code}).")
             return
         text = (f"The script stopped (exit code {code}). See the log "
                 f"(run.log in {self.run_folder}).")

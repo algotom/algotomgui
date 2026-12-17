@@ -14,7 +14,8 @@ from datetime import datetime
 from pathlib import Path
 import numpy as np
 
-from PySide6.QtCore import Qt, QTimer, QObject, QSignalBlocker
+from PySide6.QtCore import (Qt, QTimer, QObject, QSignalBlocker,
+                            QEventLoop)
 from PySide6.QtGui import QIcon, QCursor
 from PySide6.QtWidgets import (QApplication, QMessageBox, QFileDialog,
                                QTreeWidgetItem, QMenu, QInputDialog,
@@ -136,10 +137,19 @@ TAB_TIPS = {
         "<b>Connect</b> (Settings) to submit to the cluster; not "
         "connected: jobs run here, one at a time.",
         "Select a job for its parameters, log and preview; "
-        "<b>Cancel</b> / <b>Retry</b>.",
+        "<b>Cancel</b> / <b>Retry</b>. A job stuck as running (e.g. gone "
+        "from the cluster): right-click <b>Mark as failed...</b>.",
         "Custom scripts: run your own Python scripts as jobs.",
     ],
 }
+
+
+def has_tifs(folder):
+    """A folder with tif files; an unreadable folder has none."""
+    try:
+        return bool(util.find_files(folder, util.TIF_EXT))
+    except OSError:
+        return False
 
 
 def tab_tip(title):
@@ -230,10 +240,14 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         from algotomgui.lib.read_rule import ReadRuleDialog
         dialog = ReadRuleDialog(self, self.selected_folder or
                                 self.base_folder)
-        if (getattr(self, "exec_rule", None) or (lambda d: d.exec()))(
-                dialog) != QDialog.Accepted:
-            return None
-        rule = util.set_read_rule(dialog.values())
+        try:
+            if (getattr(self, "exec_rule", None) or (lambda d: d.exec()))(
+                    dialog) != QDialog.Accepted:
+                return None
+            values = dialog.values()
+        finally:
+            dialog.deleteLater()
+        rule = util.set_read_rule(values)
         # The ranges of the inputs set with the old rule: reset
         if getattr(self, "rule_changed_func", None):
             self.rule_changed_func()
@@ -273,7 +287,13 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         if not os.path.isdir(path):
             self.set_status(f"No such folder: {path}")
             return
-        if os.path.commonpath([self.base_folder, path]) != self.base_folder:
+        try:
+            inside = os.path.commonpath([self.base_folder, path]) == \
+                self.base_folder
+        except ValueError:
+            # Another drive
+            inside = False
+        if not inside:
             self.set_base_folder(os.path.dirname(path))
         item = self.tree.topLevelItem(0)
         rel = os.path.relpath(path, self.base_folder)
@@ -311,8 +331,12 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         # The output base in the input base or next to it (in its parent,
         # e.g. .../raw and .../processed), by path components
         parent = os.path.dirname(self.base_folder)
-        if os.path.commonpath([parent, output]) == parent:
-            return False
+        try:
+            if os.path.commonpath([parent, output]) == parent:
+                return False
+        except ValueError:
+            # Another drive: no common parent
+            pass
         box = QMessageBox(QMessageBox.Information, "Output base",
                           f"The new input base:\n{self.base_folder}\n\nThe "
                           f"output base (unchanged):\n{output}\n\nThey have no "
@@ -373,8 +397,9 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             child_path = os.path.join(path, sub)
             child.setData(0, Qt.UserRole, child_path)
             try:
-                has_kids = any(e.is_dir() and self.listed(e.name)
-                               for e in os.scandir(child_path))
+                with os.scandir(child_path) as it:
+                    has_kids = any(e.is_dir() and self.listed(e.name)
+                                   for e in it)
             except OSError:
                 has_kids = False
             if has_kids:
@@ -404,9 +429,10 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         self.set_status(path)
         self.list_files.clear()
         try:
-            files = sorted((f.name for f in os.scandir(path)
-                            if f.is_file() and self.listed(f.name)),
-                           key=util.natural_key)
+            with os.scandir(path) as it:
+                files = sorted((f.name for f in it
+                                if f.is_file() and self.listed(f.name)),
+                               key=util.natural_key)
         except OSError as error:
             self.set_status(f"Error reading folder: {error}")
             return
@@ -421,7 +447,8 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         return os.path.join(self.selected_folder, item.text())
 
     def on_file_select_change(self):
-        QTimer.singleShot(util.FILE_SELECT_DEBOUNCE_MS, self.preview_selected)
+        QTimer.singleShot(util.FILE_SELECT_DEBOUNCE_MS, self,
+                          self.preview_selected)
 
     def preview_selected(self):
         path = self.selected_file()
@@ -998,8 +1025,7 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             return []
         lower = path.lower()
         if os.path.isdir(path):
-            return ["flat", "dark"] if util.find_files(path, util.TIF_EXT) \
-                else []
+            return ["flat", "dark"] if has_tifs(path) else []
         if lower.endswith(util.HDF_EXT):
             return ["data", "metadata", "flat", "dark"]
         if lower.endswith(".json"):
@@ -1039,14 +1065,14 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
     def comparable(path):
         """An image, an HDF file or a folder of tif files."""
         if os.path.isdir(path):
-            return bool(util.find_files(path, util.TIF_EXT))
+            return has_tifs(path)
         return path.lower().endswith(util.HDF_EXT + util.IMAGE_EXT)
 
     @staticmethod
     def reducible(path):
         """An HDF file or a folder of tif files (a volume)."""
         if os.path.isdir(path):
-            return bool(util.find_files(path, util.TIF_EXT))
+            return has_tifs(path)
         return path.lower().endswith(util.HDF_EXT)
 
     def handle_load_action(self, load, path):
@@ -1075,6 +1101,12 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         if not path or not os.path.isdir(path):
             return
         menu = QMenu(self)
+        try:
+            self.tree_menu(menu, item, path)
+        finally:
+            menu.deleteLater()
+
+    def tree_menu(self, menu, item, path):
         selected = sorted((i.data(0, Qt.UserRole) for i in
                            self.tree.selectedItems()
                            if i.data(0, Qt.UserRole)), key=util.natural_key)
@@ -1082,7 +1114,7 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         if loads:
             menu.addSeparator()
         act_convert = menu.addAction("Convert to HDF...") \
-            if util.find_files(path, util.TIF_EXT) else None
+            if has_tifs(path) else None
         if act_convert is not None:
             menu.addSeparator()
         act_mkdir = menu.addAction("Make sub-folder")
@@ -1130,7 +1162,11 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         """A folder of tif files to a 3D HDF dataset."""
         if self.is_busy():
             raise ValueError("A calculation is running!")
-        values = self.ask_values(TifToHdfDialog(self, folder))
+        dialog = TifToHdfDialog(self, folder)
+        try:
+            values = self.ask_values(dialog)
+        finally:
+            dialog.deleteLater()
         if values is None:
             return
         output = values["output"]
@@ -1158,9 +1194,12 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         if self.is_busy():
             raise ValueError("A calculation is running!")
         key = self.preview_key() if path == self.preview_file else ""
-        values = self.ask_values(HdfToTifDialog(
-            self, path, key, util.get_last_folder(
-                self.folder_key("extract_tif"), fallback=False) or ""))
+        dialog = HdfToTifDialog(self, path, key, util.get_last_folder(
+            self.folder_key("extract_tif"), fallback=False) or "")
+        try:
+            values = self.ask_values(dialog)
+        finally:
+            dialog.deleteLater()
         if values is None:
             return
         folder = values["folder"]
@@ -1382,6 +1421,12 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             return
         item = self.list_files.itemAt(pos)
         menu = QMenu(self)
+        try:
+            self.file_menu(menu, item)
+        finally:
+            menu.deleteLater()
+
+    def file_menu(self, menu, item):
         path = os.path.join(self.selected_folder, item.text()) if item \
             else self.selected_folder
         if item:
@@ -1724,19 +1769,31 @@ class AlgotomGuiInteraction(QObject):
         if rutil.ASK_OUTPUT_BASE == self.ask_output_base:
             rutil.ASK_OUTPUT_BASE = None
         busy = [tab for tab in self.worker_tabs if tab.worker is not None]
-        for tab in self.tabs:
-            tab.closing = True
-            # Scripts run as separate processes (slice reconstruction)
-            if hasattr(tab, "stop_processes"):
-                tab.stop_processes()
-        for tab in busy:
-            tab.cancel_event.set()
-        for tab in busy:
-            tab.worker.join(util.EXIT_WAIT_S / len(busy))
-            if tab.worker.is_alive():
-                self.main_win.lbl_status.setText(
-                    f"Warning: a calculation of the {type(tab).__name__} "
-                    f"didn't stop in time.")
+        # Stopping may take a while: shown (busy cursor and status)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.main_win.lbl_status.setText("Closing: stopping the running "
+                                         "calculations...")
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        try:
+            for tab in self.tabs:
+                tab.closing = True
+                # Scripts run as separate processes (slice reconstruction)
+                if hasattr(tab, "stop_processes"):
+                    tab.stop_processes()
+            for tab in busy:
+                tab.cancel_event.set()
+            for tab in busy:
+                tab.worker.join(util.EXIT_WAIT_S / len(busy))
+                if tab.worker.is_alive():
+                    self.main_win.lbl_status.setText(
+                        f"Warning: a calculation of the "
+                        f"{type(tab).__name__} didn't stop in time.")
+            # Slice preview of the Data browser
+            self.browser.slice_poll.stop()
+            if self.browser.slice_thread is not None:
+                self.browser.slice_thread.join(1.0)
+        finally:
+            QApplication.restoreOverrideCursor()
         for viewer in (self.few_slices, self.tuning, self.comparison,
                        self.center, self.full, self.vertical,
                        self.reduction):

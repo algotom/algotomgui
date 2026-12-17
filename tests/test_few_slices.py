@@ -1,3 +1,4 @@
+import atexit
 import gc
 import json
 import glob
@@ -25,6 +26,7 @@ HEIGHT = 8
 # The tests never use the user's configuration (e.g. the Workflow manager
 # reopens the last job list); this module is imported by the other tests
 CONFIG_FOLDER = tempfile.TemporaryDirectory()
+atexit.register(CONFIG_FOLDER.cleanup)
 util.get_config_path = lambda: os.path.join(CONFIG_FOLDER.name,
                                             "config.json")
 
@@ -988,6 +990,162 @@ class FewSlicesTabTest(unittest.TestCase):
         # A sinogram (projections x columns) is shown
         self.assertEqual(tab.p_img.image_item.raw_data.shape[1], 96)
         self.assertIn("2 sinogram(s)", tab.lbl_output.text())
+
+
+class RobustnessTest(unittest.TestCase):
+    """Angles with mid-scan flats, script process, config files, metadata
+    and file conversions."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = self.folder.name
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_angles_of_the_data_range_with_flats_in_the_middle(self):
+        keys = np.array([2] * 10 + [1] * 20 + [0] * 100 + [1] * 20 +
+                        [0] * 100 + [1] * 20)
+        angles = np.linspace(0.0, 180.0, len(keys))
+        path = os.path.join(self.root, "scan.nxs")
+        with h5py.File(path, "w") as file:
+            file.create_dataset("entry/data/data",
+                                data=np.ones((len(keys), 4, 16), np.float32))
+            file.create_dataset("entry/image_key", data=keys)
+            file.create_dataset("entry/angles", data=angles)
+        paths = {"data": path, "flat": "", "dark": "", "metadata": path}
+        params = make_params(paths, "standard", self.root)
+        params["flat_field"]["enable"] = False
+        inputs = params["inputs"]
+        inputs["data"].update(image_key={"path": path,
+                                         "key": "entry/image_key"})
+        inputs["metadata"]["angle_key"] = "entry/angles"
+        # Angles cut to the data range (first..last projection, 220 frames
+        # with the 20 flats in the middle), as the GUI does
+        first, last = 30, 250
+        inputs["data"].update(start=first, stop=last)
+        inputs["metadata"].update(start=first, stop=last)
+        source = core.Source(params)
+        try:
+            proj = np.flatnonzero(keys == 0)
+            self.assertEqual(source.num_proj, 200)
+            np.testing.assert_allclose(source.angles,
+                                       np.deg2rad(angles[proj]))
+        finally:
+            source.close()
+        # All the angles, or those of the projections only, still work
+        inputs["metadata"].update(start=0, stop=-1)
+        source = core.Source(params)
+        try:
+            np.testing.assert_allclose(source.angles,
+                                       np.deg2rad(angles[proj]))
+        finally:
+            source.close()
+
+    @unittest.skipIf(os.name == "nt", "POSIX process groups")
+    def test_kill_ends_a_child_keeping_the_output_pipe(self):
+        script = os.path.join(self.root, "script.py")
+        with open(script, "w", encoding="utf-8") as file:
+            file.write("import subprocess\n"
+                       "print('d\u00e9but', flush=True)\n"
+                       "subprocess.Popen(['sleep', '30'])\n")
+        log = os.path.join(self.root, "run.log")
+        process = rutil.ScriptProcess(sys.executable, script, log)
+        process.process.wait(10)
+        # The child 'sleep' keeps the pipe open after the script exited
+        time.sleep(0.2)
+        self.assertTrue(process.is_running())
+        start = time.monotonic()
+        process.kill()
+        process.reader.join(5)
+        self.assertFalse(process.is_running())
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertTrue(process.process.stdout.closed)
+        with open(log, encoding="utf-8") as file:
+            self.assertIn("d\u00e9but", file.read())
+        self.assertEqual(process.new_lines(), ["d\u00e9but"])
+
+    def test_script_process_with_an_unwritable_log(self):
+        with self.assertRaises(OSError):
+            rutil.ScriptProcess(sys.executable, os.path.join(
+                self.root, "script.py"), os.path.join(
+                self.root, "missing", "run.log"))
+
+    def test_config_written_atomically_and_corrupt_file_kept(self):
+        path = util.get_config_path()
+        try:
+            util.save_config({"a": 1})
+            self.assertEqual(util.load_config(), {"a": 1})
+            self.assertEqual([n for n in os.listdir(os.path.dirname(path))
+                              if n.endswith(".tmp")], [])
+            for text in ("[1, 2]", "{broken"):
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write(text)
+                self.assertIsNone(util.load_config())
+                util.update_config(b=2)
+                self.assertEqual(util.load_config(), {"b": 2})
+                with open(path + ".bak", encoding="utf-8") as file:
+                    self.assertEqual(file.read(), text)
+            util.update_config(c="\u00e9")
+            self.assertEqual(util.load_config(), {"b": 2, "c": "\u00e9"})
+        finally:
+            for name in (path, path + ".bak"):
+                if os.path.exists(name):
+                    os.remove(name)
+
+    def test_failed_conversion_keeps_a_file_it_did_not_create(self):
+        import algotomgui.lib.convert_core as convert
+        tifs = os.path.join(self.root, "tifs")
+        os.mkdir(tifs)
+        for num in range(2):
+            Image.fromarray(np.zeros((4, 5), np.uint16)).save(
+                os.path.join(tifs, f"img_{num}.tif"))
+        output = os.path.join(self.root, "out.hdf")
+        with h5py.File(output, "w") as locked:
+            locked["x"] = 1
+            with self.assertRaises(OSError):
+                convert.convert_tif_to_hdf(tifs, output)
+        self.assertTrue(os.path.isfile(output))
+        # A failure after creating the file removes it
+        output = os.path.join(self.root, "out2.hdf")
+        with self.assertRaises(ValueError):
+            convert.convert_tif_to_hdf(tifs, output, crop={"left": 9})
+        self.assertFalse(os.path.exists(output))
+
+    def test_angles_of_a_json_root_list(self):
+        path = os.path.join(self.root, "angles.json")
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump([0.0, 1.5, 3.0], file)
+        keys = util.json_number_lists(path)
+        self.assertEqual(list(keys), ["list"])
+        np.testing.assert_allclose(core.read_angles(path, "list"),
+                                   [0.0, 1.5, 3.0])
+
+    def test_mhd_header_size(self):
+        volume = np.arange(2 * 3 * 4, dtype=np.uint16).reshape(2, 3, 4)
+        header = ("ObjectType = Image\nNDims = 3\nDimSize = 4 3 2\n"
+                  "ElementType = MET_USHORT\n")
+        raw = os.path.join(self.root, "vol.raw")
+        with open(raw, "wb") as file:
+            file.write(b"\x00" * 7 + volume.tobytes())
+        for size in ("7", "-1"):
+            mhd = os.path.join(self.root, "vol.mhd")
+            with open(mhd, "w", encoding="utf-8") as file:
+                file.write(header + f"HeaderSize = {size}\n"
+                           "ElementDataFile = vol.raw\n")
+            np.testing.assert_array_equal(util.open_mhd(mhd), volume)
+            np.testing.assert_array_equal(util.read_raw_slice(raw, 1),
+                                          volume[1])
+        with open(mhd, "w", encoding="utf-8") as file:
+            file.write(header + "HeaderSize = 3\n"
+                       "ElementDataFile = vol.raw\n")
+        with self.assertRaises(ValueError):
+            util.open_mhd(mhd)
+        local = os.path.join(self.root, "local.mhd")
+        with open(local, "wb") as file:
+            file.write((header + "ElementDataFile = LOCAL\n").encode())
+            file.write(volume.tobytes())
+        np.testing.assert_array_equal(util.open_mhd(local), volume)
 
 
 if __name__ == "__main__":

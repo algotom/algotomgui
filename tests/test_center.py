@@ -2,6 +2,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import csv
 import h5py
@@ -215,6 +216,22 @@ class CenterFinderTest(unittest.TestCase):
                      for image in images]
         self.assertEqual(int(np.argmax(sharpness)), 2)
         self.assertIn("Vertical slice x =", tab.lbl_info.text())
+
+    def test_script_killed_after_a_stop_is_not_an_error(self):
+        tab = self.tab
+        statuses = []
+        tab.status_func = statuses.append
+        tab.output_folder = self.folder.name
+        tab.run_format = "tif"
+        tab.process = mock.Mock(returncode=-9)
+        tab.process.new_lines.return_value = []
+        tab.process.is_running.return_value = False
+        tab.stop_requested = time.monotonic()
+        with mock.patch.object(QMessageBox, "critical") as critical:
+            tab.poll_process()
+        critical.assert_not_called()
+        self.assertIn("Stopped by the user", statuses[-1])
+        self.assertIsNone(tab.process)
 
     def test_instruction_follows_the_method(self):
         self.set_inputs(self.standard, half=False)

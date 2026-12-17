@@ -1,10 +1,13 @@
+import gc
 import os
 import tempfile
 import unittest
+import weakref
 
 import h5py
 import numpy as np
-from PySide6.QtCore import QPointF
+import shiboken6
+from PySide6.QtCore import QEvent, QPointF
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 import algotomgui.lib.utilities as util
@@ -129,6 +132,18 @@ class ComparisonViewerTest(unittest.TestCase):
         self.assertEqual(len(tab.datasets), 2)
         self.assertEqual([tab.table.item(r, 0).text() for r in range(2)],
                          ["1", "2"])
+
+    def test_removed_dataset_is_freed(self):
+        tab = self.tab
+        tab.add_paths(self.paths[:2])
+        dataset = weakref.ref(tab.datasets[1])
+        timer = tab.datasets[1].timer
+        tab.datasets[1].panel.slider.set_value(2)
+        tab.remove_dataset(tab.datasets[1])
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        gc.collect()
+        self.assertIsNone(dataset())
+        self.assertFalse(shiboken6.isValid(timer))
 
     def test_mismatched_sizes_turn_synchronizing_off(self):
         path = os.path.join(self.folder.name, "big.hdf")

@@ -183,9 +183,18 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
 
     def remove_dataset(self, dataset):
         number = self.datasets.index(dataset)
-        dataset.timer.stop()
+        # The timer (parented to the tab) and its slot keep the dataset
+        # alive: release it and the dataset's arrays
+        timer, dataset.timer = dataset.timer, None
+        timer.stop()
+        timer.timeout.disconnect()
+        timer.deleteLater()
+        # Not in loaded_datasets() any more: closed only here
         dataset.stack.close()
+        dataset.stack = dataset.image = dataset.levels = None
         panel = dataset.panel
+        panel.plot.image_item.clear()
+        panel.plot.image_item.raw_data = None
         for items, item in ((self.plots, panel.plot),
                             (self.image_items, panel.plot.image_item),
                             (self.glws, panel.glw)):
@@ -285,6 +294,8 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
                 dataset.panel.slider.set_value(index, notify=False)
 
     def on_index_changed(self, dataset):
+        if dataset not in self.datasets:
+            return
         dataset.index = dataset.panel.slider.value()
         dataset.timer.start()
         if not self.synchronized():

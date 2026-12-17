@@ -2504,6 +2504,11 @@ class TableViewerWindow(QWidget):
             return
         if not path.lower().endswith(".csv"):
             path += ".csv"
+            # Not checked by the dialog (the name had no extension)
+            if os.path.exists(path) and QMessageBox.question(
+                    self, "Save Table As", f"{os.path.basename(path)} "
+                    f"already exists. Replace it?") != QMessageBox.Yes:
+                return
         util.set_last_folder("table", path)
         rows = [[self.proxy.index(r, c).data()
                  for c in range(self.proxy.columnCount())]

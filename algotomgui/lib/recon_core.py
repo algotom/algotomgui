@@ -433,9 +433,13 @@ def load_reference(path, key, method="mean", label="flat field",
 def read_angles(path, key):
     """Rotation angles (degrees, 1D) of a metadata HDF/nxs or JSON file."""
     if path.lower().endswith(".json"):
-        with open(path, "r") as file:
+        with open(path, "r", encoding="utf-8") as file:
             node = json.load(file)
-        for part in key.strip("/").split("/"):
+        parts = [p for p in key.strip("/").split("/") if p]
+        # "list": the root list (name given by utilities.json_number_lists)
+        if isinstance(node, list) and parts == ["list"]:
+            parts = []
+        for part in parts:
             node = node[int(part)] if isinstance(node, list) else node[part]
         return np.asarray(node, dtype=np.float64).ravel()
     with h5py.File(path, "r") as file:
@@ -539,12 +543,15 @@ class Source:
         if meta.get("path") and meta.get("angle_key"):
             angles = read_angles(meta["path"], meta["angle_key"])
             angles = angles[index_range(meta, len(angles), "Angles")]
-            # Angles of all the frames, of all the projections, or of the
-            # projections used
+            # Angles of all the frames, of all the projections, of the
+            # frames of the data range (cut to the same start..stop, which
+            # may include flat/dark frames), or of the projections used
             if len(angles) == num:
                 angles = angles[proj_idx]
             elif len(angles) == len(all_proj) != len(proj_idx):
                 angles = angles[in_range]
+            elif len(angles) == len(selected) != len(proj_idx):
+                angles = angles[proj_idx - selected[0]]
             elif len(angles) != len(proj_idx):
                 raise ValueError(f"{len(angles)} angles for "
                                  f"{len(proj_idx)} projections!")
@@ -1343,7 +1350,8 @@ def save_record(record, run_folder, hdf_file=None):
     the HDF output (with a JSON copy in its 'json' attribute)."""
     text = json.dumps(record, indent=2)
     if run_folder is not None:
-        with open(os.path.join(run_folder, RECON_PARAMS_JSON), "w") as file:
+        with open(os.path.join(run_folder, RECON_PARAMS_JSON), "w",
+                  encoding="utf-8") as file:
             file.write(text + "\n")
     if hdf_file is not None:
         if RECON_PARAMS_KEY in hdf_file:
@@ -1621,10 +1629,12 @@ def resolve_center(source, params, do_recon, progress=None,
 def available_cores(ncore=0):
     """CPU cores to use: ncore (0: all available, from SLURM_CPUS_PER_TASK
     on a cluster, else the CPU count minus one)."""
-    if "SLURM_CPUS_PER_TASK" in os.environ:
-        avail = int(os.environ["SLURM_CPUS_PER_TASK"])
-    else:
-        avail = max(os.cpu_count() - 1, 1)
+    try:
+        avail = int(os.environ.get("SLURM_CPUS_PER_TASK", ""))
+    except ValueError:
+        avail = 0
+    if avail < 1:
+        avail = max((os.cpu_count() or 2) - 1, 1)
     ncore = int(ncore or 0)
     return avail if ncore <= 0 else min(ncore, avail)
 
@@ -1931,7 +1941,8 @@ def run_jobs(params, workflow, progress=print, cancel_event=None):
 def load_run(run_folder):
     """Description of a run folder (from its parameters.json), as returned
     by run_few_slices."""
-    with open(os.path.join(run_folder, RECON_PARAMS_JSON), "r") as file:
+    with open(os.path.join(run_folder, RECON_PARAMS_JSON), "r",
+              encoding="utf-8") as file:
         record = json.load(file)
     fmt = record["output"]["format"]
     hdf_name, tif_prefix = output_names(reconstruction_enabled(record),

@@ -112,6 +112,8 @@ class DataReduction(BaseLogic, DataReductionUI):
         for spins in self.crop_spins:
             for spin in spins:
                 spin.valueChanged.connect(lambda _v: self.update_crop_rect())
+                # Statistics depend on the cropping
+                spin.valueChanged.connect(lambda _v: self.clear_statistics())
 
     # Datasets
     def browse_datasets(self):
@@ -281,19 +283,22 @@ class DataReduction(BaseLogic, DataReductionUI):
     def show_slice(self, auto_range=False):
         dataset = self.selected_dataset()
         if dataset is None:
+            self.view_key = None
             self.slider_index.set_range(0)
             self.clear_image("Select a dataset to view it." if self.datasets
                              else "")
             return
         stack, view = self.shown_stack(dataset)
         if stack is None:
+            self.view_key = None
             self.slider_index.set_range(0)
             self.clear_image(f"{dataset.name} | no output yet (shown when "
                              f"the dataset is done)")
             return
-        key = (id(stack), view)
-        if key != self.view_key:
-            self.view_key = key
+        # The stack object itself (an id() could be reused by a new stack)
+        if self.view_key is None or self.view_key[0] is not stack or \
+                self.view_key[1] != view:
+            self.view_key = (stack, view)
             index = self.slider_index.value()
             self.slider_index.set_range(len(stack) - 1)
             self.slider_index.set_value(min(index, len(stack) - 1),
@@ -385,7 +390,8 @@ class DataReduction(BaseLogic, DataReductionUI):
         if not self.datasets:
             raise ValueError("Please add datasets!")
         options = self.statistics_params()
-        crop = core.reduction_crop({"cropping": self.cropping_params()})
+        cropping = self.cropping_params()
+        crop = core.reduction_crop({"cropping": cropping})
         items = [(d.name, d.path, d.key) for d in self.datasets]
 
         def task(cancel_event):
@@ -405,6 +411,10 @@ class DataReduction(BaseLogic, DataReductionUI):
             return rows
 
         def on_done(rows):
+            if self.cropping_params() != cropping:
+                self.set_status("The cropping changed during the "
+                                "statistics: get them again.")
+                return
             self.statistics = {"rows": rows, "options": options,
                                "global": core.global_statistics(
                                    [s for _, s in rows])}
@@ -689,6 +699,7 @@ class DataReduction(BaseLogic, DataReductionUI):
         for line in self.process.new_lines():
             self.text_log.appendPlainText(line)
         code = self.process.returncode
+        stopped = self.stop_requested is not None
         self.process = None
         self.stop_requested = None
         self.set_running(False)
@@ -697,6 +708,9 @@ class DataReduction(BaseLogic, DataReductionUI):
             return
         self.refresh_statuses(final=True)
         if code == 0:
+            return
+        if stopped:
+            self.set_status(f"Stopped by the user (exit code {code}).")
             return
         text = (f"The script stopped (exit code {code}). See the log "
                 f"(run.log in {self.run_folder}).")

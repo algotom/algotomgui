@@ -1176,6 +1176,7 @@ class JobManager(BaseLogic, JobManagerUI):
         their run records; queued ones go back to draft."""
         self.job_list = jcore.load_job_list(path)
         self.local_procs = {}
+        self.stop_times = {}
         self.set_list_path(path)
         notes = self.reconcile_jobs()
         self.save()
@@ -1194,7 +1195,12 @@ class JobManager(BaseLogic, JobManagerUI):
             elif status in jcore.LAUNCHED and local:
                 if job["host"] == self.this_host and jcore.pid_running(
                         job["pid"], job.get("script")):
-                    job["status"] = jcore.RUNNING
+                    if status == jcore.STOPPING:
+                        # The stop is still pending: killed after the
+                        # timeout
+                        self.stop_times[job["id"]] = time.monotonic()
+                    else:
+                        job["status"] = jcore.RUNNING
                     job["message"] = "re-attached"
                     counts["re-attached"] += 1
                 elif job["host"] == self.this_host:
@@ -1695,9 +1701,12 @@ class JobManager(BaseLogic, JobManagerUI):
         self.lbl_details.setText(f"Job details: <b>{job['name']}</b> "
                                  f"(job {job['id']:03d}, "
                                  f"{job['workflow_name']})")
+        editable = job["status"] not in jcore.ACTIVE
         if changed or not keep_params:
-            self.param_table.set_params(job["params"], job["status"] not in
-                                        jcore.ACTIVE)
+            self.param_table.set_params(job["params"], editable)
+        else:
+            # The job's status changed (e.g. draft -> running)
+            self.param_table.set_editable(editable)
         if job.get("resources"):
             text = "Used by the run: " + jcore.resources_text(
                 job["resources"])
@@ -1834,7 +1843,9 @@ class JobManager(BaseLogic, JobManagerUI):
         if not jobs:
             return
         if any(j["status"] in jcore.ACTIVE for j in jobs):
-            raise ValueError("Cancel the running or queued jobs first!")
+            raise ValueError("Cancel the running or queued jobs first "
+                             "(jobs that can't be followed any more: Mark "
+                             "as failed, right click)!")
         answer = QMessageBox.question(
             self, "Remove jobs", f"Remove {len(jobs)} job(s) from the list? "
             f"Their run folders are kept.")
@@ -1844,6 +1855,59 @@ class JobManager(BaseLogic, JobManagerUI):
             self.jobs.remove(job)
         self.fill_table()
         self.save()
+
+    def job_menu(self, position):
+        """Context menu of the jobs table."""
+        if self.table.itemAt(position) is None:
+            return
+        menu = QMenu(self)
+        for text, func in (("Remove", self.remove_jobs),
+                           ("Cancel", self.cancel_jobs),
+                           ("Retry", self.retry_jobs),
+                           (None, None),
+                           ("Mark as failed...", self.mark_jobs_failed)):
+            if text is None:
+                menu.addSeparator()
+                continue
+            menu.addAction(text).triggered.connect(
+                lambda _c=False, f=func: f())
+        try:
+            menu.exec(self.table.viewport().mapToGlobal(position))
+        finally:
+            menu.deleteLater()
+
+    @ren.safe_call
+    def mark_jobs_failed(self):
+        """Way out for jobs that can't be followed any more (e.g. a Slurm
+        job gone from sacct, a local job of a lost computer): they are
+        marked as failed, nothing is stopped."""
+        jobs = [j for j in self.target_jobs() if j["status"] in jcore.ACTIVE]
+        if not jobs:
+            raise ValueError("Select running or queued jobs!")
+        alive = [j for j in jobs if
+                 (j.get("resources") or {}).get("target") == jcore.LOCAL and
+                 j["status"] in jcore.LAUNCHED and
+                 j["host"] == self.this_host and
+                 jcore.pid_running(j["pid"], j.get("script"))]
+        if alive:
+            raise ValueError("Job(s) " + ", ".join(
+                f"{j['id']:03d}" for j in alive) + " still run on this "
+                "computer: use Cancel.")
+        answer = QMessageBox.question(
+            self, "Mark as failed", f"Mark {len(jobs)} job(s) as failed? "
+            f"They are not followed any more; processes or Slurm jobs that "
+            f"may still run are not stopped.")
+        if answer != QMessageBox.Yes:
+            return
+        for job in jobs:
+            self.set_job_status(job, jcore.FAILED,
+                                f"marked as failed (was {job['status']})")
+            self.local_procs.pop(job["id"], None)
+            self.stop_times.pop(job["id"], None)
+            self.update_job(job)
+        self.update_summary()
+        self.save()
+        self.set_status(f"{len(jobs)} job(s) marked as failed.")
 
     # Runs
     def active_jobs(self, local_only=False):
@@ -2139,6 +2203,30 @@ class JobManager(BaseLogic, JobManagerUI):
         answered.wait()
         return self.prompt_answers
 
+    def ask_host_key(self, host, kind, fingerprint):
+        """Called in the connection thread for a host not in known_hosts:
+        the user confirms its key in the GUI thread (default: No)."""
+        answered = threading.Event()
+        accepted = []
+
+        def ask(_value):
+            try:
+                answer = QMessageBox.question(
+                    self, "Unknown host",
+                    f"The authenticity of host '{host}' can't be "
+                    f"established.\n\n{kind} key fingerprint:\n"
+                    f"{fingerprint}\n\nCheck it with your system "
+                    f"administrator. Trust this host and save its key in "
+                    f"~/.ssh/known_hosts?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                accepted.append(answer == QMessageBox.Yes)
+            finally:
+                answered.set()
+
+        self.results.put((ask, None))
+        answered.wait()
+        return bool(accepted and accepted[0])
+
     def show_connection(self):
         connected = self.client is not None
         self.btn_connect.setText("Disconnect" if connected else "Connect")
@@ -2179,7 +2267,8 @@ class JobManager(BaseLogic, JobManagerUI):
             raise ValueError("Please give the node and the user name!")
         jcluster.paramiko_module()
         self.save_settings()
-        connection = jcluster.SlurmConnection(host, user, self.ask_prompts)
+        connection = jcluster.SlurmConnection(host, user, self.ask_prompts,
+                                              self.ask_host_key)
         self.btn_connect.setEnabled(False)
         self.lbl_connection.setText("Connecting...")
 
@@ -2194,9 +2283,48 @@ class JobManager(BaseLogic, JobManagerUI):
             self.show_connection()
             text = f"Connection to {host} failed: {error}"
             self.set_status(f"Error: {text}")
+            if isinstance(error, jcluster.HostKeyError) and \
+                    error.reason == "changed":
+                if self.ask_remove_host_key(error):
+                    self.remove_host_key_and_reconnect(error)
+                return
             QMessageBox.critical(self, "Connection failed", text)
 
         self.in_thread(connection.connect, on_done, on_error)
+
+    def ask_remove_host_key(self, error):
+        """The host key changed: offer to remove the old one (as
+        ssh-keygen -R host) and connect again (default: Cancel)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Host key changed")
+        box.setText(str(error))
+        box.setInformativeText(
+            f"Only if your system administrator confirmed the new key: "
+            f"remove the old key of {error.host} from known_hosts (as "
+            f"'ssh-keygen -R {error.host}'; a backup is kept in "
+            f"known_hosts.old) and connect again? You will be asked to "
+            f"confirm the new key.")
+        remove = box.addButton("Remove old key and reconnect",
+                               QMessageBox.DestructiveRole)
+        cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        try:
+            box.exec()
+            return box.clickedButton() is remove
+        finally:
+            box.deleteLater()
+
+    @ren.safe_call
+    def remove_host_key_and_reconnect(self, error):
+        count = jcluster.remove_known_host(error.path, error.host)
+        self.set_status(f"Old key of {error.host} removed from "
+                        f"{error.path} ({count} line(s); backup in "
+                        f"{os.path.basename(error.path)}.old): connecting "
+                        f"again.")
+        if self.client is None:
+            self.toggle_connection()
 
     def set_client(self, client, host, user):
         self.client = client

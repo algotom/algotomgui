@@ -50,15 +50,16 @@ def run_angles_script(code, python=None, timeout=RUN_TIMEOUT_S):
         script = os.path.join(folder, "angles_script.py")
         runner = os.path.join(folder, "runner.py")
         result = os.path.join(folder, "angles.npy")
-        with open(script, "w") as stream:
+        with open(script, "w", encoding="utf-8") as stream:
             stream.write(code)
-        with open(runner, "w") as stream:
+        with open(runner, "w", encoding="utf-8") as stream:
             stream.write(RUNNER)
         try:
             done = subprocess.run(
                 [python or sys.executable, runner, script, result],
-                capture_output=True, text=True, timeout=timeout,
-                cwd=folder)
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=timeout, cwd=folder,
+                env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         except subprocess.TimeoutExpired:
             raise ValueError(f"The script didn't finish in {timeout} s.")
         output = (done.stdout + done.stderr).strip()
@@ -89,9 +90,10 @@ def save_angles(angles, code, base_folder, name):
     import algotomgui.lib.recon_core as core
     folder = core.new_run_folder(base_folder, ANGLES_FOLDER, f"{name}_")
     path = os.path.join(folder, "angles.json")
-    with open(path, "w") as stream:
+    with open(path, "w", encoding="utf-8") as stream:
         json.dump({ANGLES_KEY: [float(a) for a in angles]}, stream)
-    with open(os.path.join(folder, "angles_script.py"), "w") as stream:
+    with open(os.path.join(folder, "angles_script.py"), "w",
+              encoding="utf-8") as stream:
         stream.write(code)
     return path
 

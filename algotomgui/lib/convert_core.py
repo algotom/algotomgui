@@ -82,8 +82,13 @@ def convert_tif_to_hdf(folder, output, key="entry/data", dtype=None,
     out_shape = (len(files), rows.stop - rows.start, cols.stop - cols.start)
     folder_out = os.path.dirname(os.path.abspath(output))
     os.makedirs(folder_out, exist_ok=True)
+    # Only a file this function created is removed on failure (not e.g. an
+    # existing file that couldn't be opened)
+    created = False
     try:
-        with h5py.File(output, "w") as file:
+        file = h5py.File(output, "w")
+        created = True
+        with file:
             data = file.create_dataset(key, out_shape, dtype=dtype,
                                        chunks=(1,) + out_shape[1:])
             for number, path in enumerate(files):
@@ -97,10 +102,11 @@ def convert_tif_to_hdf(folder, output, key="entry/data", dtype=None,
                                              number == len(files) - 1):
                     progress(f"Converting image {number + 1}/{len(files)}")
     except BaseException:
-        try:
-            os.remove(output)
-        except OSError:
-            pass
+        if created:
+            try:
+                os.remove(output)
+            except OSError:
+                pass
         raise
     return output, out_shape
 

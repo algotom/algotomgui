@@ -112,6 +112,7 @@ class ParamTable(QTableWidget):
         self.setWordWrap(False)
         self.params = None
         self.rows = []
+        self.editable = False
         self.filling = False
         self.itemChanged.connect(self.on_item_changed)
 
@@ -119,6 +120,7 @@ class ParamTable(QTableWidget):
         self.filling = True
         try:
             self.params = params
+            self.editable = bool(editable)
             self.rows = [] if params is None else [
                 (path, value) for path, value in jcore.flatten_params(params)
                 if path not in HIDDEN_PARAMS]
@@ -138,10 +140,32 @@ class ParamTable(QTableWidget):
         finally:
             self.filling = False
 
+    def set_editable(self, editable):
+        """Values editable or not (the rows kept)."""
+        editable = bool(editable)
+        if editable == self.editable:
+            return
+        self.editable = editable
+        if not editable and self.state() == QAbstractItemView.EditingState:
+            self.setCurrentItem(None)
+        for row in range(self.rowCount()):
+            item = self.item(row, 1)
+            if item is not None:
+                flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+                if editable:
+                    flags |= Qt.ItemIsEditable
+                item.setFlags(flags)
+
     def on_item_changed(self, item):
         if self.filling or item.column() != 1 or self.params is None:
             return
         path, old = self.rows[item.row()]
+        if not self.editable:
+            # An edit committed after the job started
+            self.filling = True
+            item.setText(jcore.param_text(old))
+            self.filling = False
+            return
         try:
             value = jcore.parse_param(item.text(), old)
         except ValueError as error:
@@ -533,6 +557,8 @@ class JobManagerUI(BaseTab):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.job_menu)
         self.table.verticalHeader().setDefaultSectionSize(util.BTN_H - 2)
         header = self.table.horizontalHeader()
         for col in range(len(JOB_COLUMNS)):
@@ -551,7 +577,8 @@ class JobManagerUI(BaseTab):
         self.table.setToolTip(
             "Jobs: a dataset with a snapshot of a workflow's parameters. "
             "Select several jobs (Ctrl/Shift+click) to act on them; the "
-            "details of the selected job are below.")
+            "details of the selected job are below. Right click: Mark as "
+            "failed, for jobs that can't be followed any more.")
         splitter.addWidget(self.table)
         splitter.addWidget(self.build_details())
         splitter.setStretchFactor(0, 3)

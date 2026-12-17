@@ -10,6 +10,7 @@ import csv
 import math
 import json
 import platform
+import tempfile
 import warnings
 from pathlib import Path
 import numpy as np
@@ -117,11 +118,26 @@ def get_config_path():
 
 
 def save_config(data):
-    """Save data (dictionary) to the config file (json format)."""
+    """Save data (dictionary) to the config file (json format). Written to
+    a temporary file of the same folder then renamed, so that the config is
+    never left half-written."""
     config_path = get_config_path()
-    os.makedirs(os.path.dirname(config_path), exist_ok=True)
-    with open(config_path, "w") as f:
-        json.dump(data, f, indent=2)
+    folder = os.path.dirname(config_path)
+    os.makedirs(folder, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".algotomgui_config_",
+                                     suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, config_path)
+    except BaseException:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 def suppress_warnings():
@@ -131,21 +147,44 @@ def suppress_warnings():
                             module="pyqtgraph")
 
 
-def load_config():
-    """Load the config file. Return None if missing or unreadable."""
+def read_config():
+    """(config, state) of the config file: state is "ok" (config is a
+    dict), "missing", "invalid" (not a JSON dict) or "unreadable" (OSError,
+    config None)."""
     try:
-        with open(get_config_path(), "r") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+        with open(get_config_path(), "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        return None, "missing"
+    except ValueError:
+        return None, "invalid"
+    except OSError:
+        return None, "unreadable"
+    if not isinstance(config, dict):
+        return None, "invalid"
+    return config, "ok"
+
+
+def load_config():
+    """Load the config file. Return None if missing, unreadable or not a
+    JSON dict."""
+    return read_config()[0]
 
 
 def update_config(**kwargs):
-    """Update some entries of the config file; failures are ignored."""
-    config = load_config() or {}
-    config.update(kwargs)
+    """Update some entries of the config file; failures are ignored.
+
+    A config file that can't be read (OSError) is left untouched and the
+    update skipped. A file that isn't a JSON dict (corrupt) is kept as
+    <config>.bak, and a new config with the entries only is written."""
+    config, state = read_config()
+    if state == "unreadable":
+        return
     try:
-        save_config(config)
+        if state == "invalid":
+            path = get_config_path()
+            os.replace(path, path + ".bak")
+        save_config(dict(config or {}, **kwargs))
     except OSError:
         pass
 
@@ -253,12 +292,10 @@ def set_last_folder(key, path):
     if not path:
         return
     folder = path if os.path.isdir(path) else os.path.dirname(path)
-    config = load_config() or {}
-    config.setdefault("last_folders", {})[key] = os.path.abspath(folder)
-    try:
-        save_config(config)
-    except OSError:
-        pass
+    folders = (load_config() or {}).get("last_folders")
+    folders = dict(folders) if isinstance(folders, dict) else {}
+    folders[key] = os.path.abspath(folder)
+    update_config(last_folders=folders)
 
 
 # ---------------------------------------------------------------------------
@@ -660,6 +697,23 @@ def mhd_volume_info(path):
     return raw, tuple(dims[::-1])
 
 
+def mhd_data_offset(metadata, raw_path, data_bytes, local=False):
+    """Byte offset of the data in the RAW file (HeaderSize: -1 = the data
+    ends the file; local: data in the .mhd file itself, after its
+    header); error if the file size doesn't match."""
+    file_bytes = os.path.getsize(raw_path)
+    offset = int(metadata.get("HeaderSize", -1 if local else 0))
+
+    if offset == -1:
+        offset = file_bytes - data_bytes
+    elif offset < 0:
+        raise ValueError("HeaderSize must be nonnegative or -1.")
+
+    if offset < 0 or file_bytes != offset + data_bytes:
+        raise ValueError("RAW file size does not match the MHD metadata.")
+    return offset
+
+
 def read_raw_slice(file_path, index, axis=0):
     """Read an XY or XZ slice using metadata from the matching MHD file.
 
@@ -757,17 +811,8 @@ def read_raw_slice(file_path, index, axis=0):
             f"with size {shape[axis]}."
         )
 
-    data_bytes = math.prod(shape) * dtype.itemsize
-    file_bytes = raw_path.stat().st_size
-    offset = int(metadata.get("HeaderSize", 0))
-
-    if offset == -1:
-        offset = file_bytes - data_bytes
-    elif offset < 0:
-        raise ValueError("HeaderSize must be nonnegative or -1.")
-
-    if offset < 0 or file_bytes != offset + data_bytes:
-        raise ValueError("RAW file size does not match the MHD metadata.")
+    offset = mhd_data_offset(metadata, raw_path,
+                             math.prod(shape) * dtype.itemsize)
 
     volume = np.memmap(
         raw_path,
@@ -801,10 +846,14 @@ def open_mhd(path):
                          f"{header.get('ElementType')}")
     order = ">" if header.get("BinaryDataByteOrderMSB", header.get(
         "ElementByteOrderMSB", "False")).lower() == "true" else "<"
-    raw = os.path.join(os.path.dirname(path),
-                       header.get("ElementDataFile", ""))
+    data_file = header.get("ElementDataFile", "")
+    local = data_file.upper() == "LOCAL"
+    raw = path if local else os.path.join(os.path.dirname(path), data_file)
+    dtype = np.dtype(order + kind)
     nx, ny, nz = dims
-    return np.memmap(raw, dtype=np.dtype(order + kind), mode="r",
+    offset = mhd_data_offset(header, raw, nx * ny * nz * dtype.itemsize,
+                             local)
+    return np.memmap(raw, dtype=dtype, mode="r", offset=offset,
                      shape=(nz, ny, nx))
 
 
@@ -1002,8 +1051,9 @@ def load_reference(path, hdf_key="", method="mean", shape=None,
 
 # Metadata: 1D arrays (image keys, angles) of an HDF/nxs or JSON file
 def json_number_lists(file_path):
-    """{path: list of numbers} of the lists of numbers of a JSON file."""
-    with open(file_path, "r") as file:
+    """{path: list of numbers} of the lists of numbers of a JSON file (a
+    root list is named "list", as read by recon_core.read_angles)."""
+    with open(file_path, "r", encoding="utf-8") as file:
         data = json.load(file)
     found = {}
 

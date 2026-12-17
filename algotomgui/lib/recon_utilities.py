@@ -496,7 +496,7 @@ def check_recon_method(method):
 
 def core_source():
     """Source code of recon_core, copied into the generated scripts."""
-    with open(core.__file__, "r") as file:
+    with open(core.__file__, "r", encoding="utf-8") as file:
         return file.read()
 
 
@@ -542,7 +542,7 @@ def make_few_slices_script(json_name, workflow="few_slices"):
         f'    params_file = sys.argv[1] if len(sys.argv) > 1 else \\\n'
         f'        os.path.join(os.path.dirname(os.path.abspath(__file__)),\n'
         f'                     PARAMS_FILE)\n'
-        f'    with open(params_file, "r") as file:\n'
+        f'    with open(params_file, "r", encoding="utf-8") as file:\n'
         f'        params = json.load(file)\n'
         f'    print(f"Started: {{now()}}", flush=True)\n'
         f'    print(f"Parameters: {{os.path.abspath(params_file)}}", '
@@ -574,11 +574,11 @@ def save_script(script_path, params, json_name=None):
     script (default: the script name with .json)."""
     json_path = os.path.join(os.path.dirname(script_path), json_name) \
         if json_name else os.path.splitext(script_path)[0] + ".json"
-    with open(script_path, "w") as file:
+    with open(script_path, "w", encoding="utf-8") as file:
         file.write(make_few_slices_script(
             os.path.basename(json_path),
             params.get("workflow", "few_slices")))
-    with open(json_path, "w") as file:
+    with open(json_path, "w", encoding="utf-8") as file:
         json.dump(params, file, indent=2)
         file.write("\n")
     return json_path
@@ -622,24 +622,47 @@ class ScriptProcess:
             raise ValueError(f"No such Python interpreter: {python}")
         self.lines = queue.Queue()
         self.log_path = log_path
+        # Opened here so that an unwritable log raises in the caller
+        self.log = open(log_path, "a", encoding="utf-8")
         options = {}
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             options["start_new_session"] = True
-        self.process = subprocess.Popen(
-            [python, "-u", script_path], cwd=os.path.dirname(script_path),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, text=True, errors="replace", **options)
+        try:
+            self.process = subprocess.Popen(
+                [python, "-u", script_path],
+                cwd=os.path.dirname(script_path),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+                errors="replace",
+                env=dict(os.environ, PYTHONIOENCODING="utf-8"), **options)
+        except BaseException:
+            self.log.close()
+            raise
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
 
     def read(self):
-        with open(self.log_path, "a") as log:
-            for line in self.process.stdout:
-                log.write(line)
-                log.flush()
-                self.lines.put(line.rstrip("\n"))
+        # Always drain the pipe (even if the log cannot be written), else
+        # the script blocks on a full pipe
+        log = self.log
+        try:
+            with self.process.stdout as stdout:
+                for line in stdout:
+                    if log is not None:
+                        try:
+                            log.write(line)
+                            log.flush()
+                        except (OSError, ValueError):
+                            log = None
+                    self.lines.put(line.rstrip("\n"))
+        finally:
+            try:
+                self.log.close()
+            except OSError:
+                pass
+            self.process.wait()
 
     def new_lines(self):
         out = []
@@ -659,26 +682,34 @@ class ScriptProcess:
     def request_stop(self):
         """Ask the script to stop: it ends its current step, closes its
         output file and saves its record (does not wait)."""
+        if os.name != "nt":
+            # Also when the main process exited: its children may still
+            # run in the process group and keep the output pipe open
+            self.signal_group(signal.SIGTERM)
+            return
         if self.process.poll() is not None:
             return
         try:
-            if os.name == "nt":
-                self.process.send_signal(signal.CTRL_BREAK_EVENT)
-            else:
-                os.killpg(self.process.pid, signal.SIGTERM)
+            self.process.send_signal(signal.CTRL_BREAK_EVENT)
         except (ProcessLookupError, OSError):
             pass
 
+    def signal_group(self, signum):
+        try:
+            os.killpg(self.process.pid, signum)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     def kill(self):
+        if os.name != "nt":
+            self.signal_group(signal.SIGKILL)
+            return
         if self.process.poll() is not None:
             return
         try:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/F", "/T", "/PID",
-                                str(self.process.pid)],
-                               capture_output=True)
-            else:
-                os.killpg(self.process.pid, signal.SIGKILL)
+            subprocess.run(["taskkill", "/F", "/T", "/PID",
+                            str(self.process.pid)],
+                           capture_output=True)
         except (ProcessLookupError, OSError):
             pass
 

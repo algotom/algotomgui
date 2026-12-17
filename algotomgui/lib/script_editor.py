@@ -5,6 +5,7 @@ indentation, find/replace and a syntax check.
 
 import ast
 import builtins
+import codecs
 import json
 import keyword
 import os
@@ -53,7 +54,7 @@ def check_syntax(code, name="<script>"):
     if not is_python(name) and name != "<script>":
         return None
     try:
-        ast.parse(code, filename=name)
+        ast.parse(code.removeprefix("\ufeff"), filename=name)
     except SyntaxError as error:
         return (error.lineno or 1, error.offset or 1, error.msg)
     except ValueError as error:  # e.g. null bytes
@@ -523,6 +524,9 @@ class ScriptEditor(QDialog):
         self.python = is_python(path)
         self.kind = "Edit script" if self.python else "Edit file"
         self.newline = "\n"
+        # Of the file read, kept when saving (UTF-8 with or without BOM,
+        # else Latin-1: any bytes, saved unchanged)
+        self.encoding = "utf-8"
         self.mtime = None
         self.saved_paths = []
         self.setWindowTitle(f"{self.kind}: {os.path.basename(path)}")
@@ -638,7 +642,13 @@ class ScriptEditor(QDialog):
     def load(self):
         with open(self.path, "rb") as stream:
             raw = stream.read()
-        text = raw.decode("utf-8", errors="replace")
+        self.encoding = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) \
+            else "utf-8"
+        try:
+            text = raw.decode(self.encoding)
+        except UnicodeDecodeError:
+            self.encoding = "latin-1"
+            text = raw.decode(self.encoding)
         self.newline = "\r\n" if "\r\n" in text else "\n"
         self.editor.setPlainText(text.replace("\r\n", "\n"))
         self.editor.document().setModified(False)
@@ -651,8 +661,11 @@ class ScriptEditor(QDialog):
         text = self.editor.toPlainText()
         if text and not text.endswith("\n"):
             text += "\n"
-        with open(path, "w", encoding="utf-8", newline=self.newline) as stream:
-            stream.write(text)
+        # Encoded first: a character the encoding can't save doesn't
+        # truncate the file
+        data = text.replace("\n", self.newline).encode(self.encoding)
+        with open(path, "wb") as stream:
+            stream.write(data)
 
     def confirm_syntax(self):
         error = self.check_code()
@@ -675,7 +688,7 @@ class ScriptEditor(QDialog):
             return False
         try:
             self.write(self.path)
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             QMessageBox.critical(self, "Save", str(error))
             return False
         self.mtime = os.path.getmtime(self.path)
@@ -692,13 +705,18 @@ class ScriptEditor(QDialog):
             "All files (*)")
         if not path:
             return False
-        if self.python and not path.endswith(".py"):
+        if self.python and not path.lower().endswith(".py"):
             path += ".py"
+            # Not checked by the dialog (the name had no extension)
+            if os.path.exists(path) and QMessageBox.question(
+                    self, "Save as", f"{os.path.basename(path)} already "
+                    f"exists. Replace it?") != QMessageBox.Yes:
+                return False
         if not self.confirm_syntax():
             return False
         try:
             self.write(path)
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             QMessageBox.critical(self, "Save as", str(error))
             return False
         self.path = os.path.abspath(path)
@@ -876,7 +894,11 @@ def edit_script(parent, path, exec_func=None):
             f"({size / 1024 ** 2:.0f} MB). Open it in the editor?") != \
             QMessageBox.Yes:
         return None
-    dialog = ScriptEditor(parent, path)
+    try:
+        dialog = ScriptEditor(parent, path)
+    except OSError as error:
+        QMessageBox.critical(parent, "Edit", str(error))
+        return None
     try:
         (exec_func or (lambda d: d.exec()))(dialog)
         return dialog.saved_paths[-1] if dialog.saved_paths else None

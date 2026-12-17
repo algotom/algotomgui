@@ -1,6 +1,7 @@
 import gc
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -481,7 +482,7 @@ class JobManagerTest(unittest.TestCase):
         text = jcore.sbatch_script("scan 1", "/data/run", "/data/run/full.py",
                                    profile)
         for line in ("#SBATCH --job-name=scan_1", "#SBATCH --time=01:30:00",
-                     "#SBATCH --output=/data/run/run.log",
+                     '#SBATCH --output="/data/run/run.log"',
                      "#SBATCH --partition=gpu", "#SBATCH --gres=gpu:1",
                      "#SBATCH --qos=long", "#SBATCH --mem=32G",
                      "/opt/py/bin/python -u /data/run/full.py"):
@@ -520,6 +521,220 @@ class JobManagerTest(unittest.TestCase):
         self.assertEqual(jcore.start_text("2026-12-09T01:00:00",
                                           date(2026, 12, 8)), "12-09 01:00")
         self.assertEqual(jcore.start_text("N/A"), "-")
+
+    def test_sbatch_script_quoting(self):
+        profile = dict(jcore.SLURM_DEFAULTS, partition="gpu-a.1",
+                       python="~/envs/x/bin/python")
+        run = "/data/my run/x$y"
+        text = jcore.sbatch_script("s", run, run + "/full.py", profile)
+        self.assertIn('#SBATCH --chdir="/data/my run/x$y"', text)
+        self.assertIn('#SBATCH --output="/data/my run/x$y/run.log"', text)
+        # The Python command as typed (~ expanded by bash), the script
+        # quoted
+        self.assertIn("~/envs/x/bin/python -u '/data/my run/x$y/full.py'",
+                      text)
+        bash = shutil.which("bash")
+        if bash:
+            subprocess.run([bash, "-n"], input=text, text=True, check=True)
+        for folder in ('/data/a"b', "/data/a\nb"):
+            with self.assertRaisesRegex(ValueError, "Run folder"):
+                jcore.sbatch_script("s", folder, "/x.py", profile)
+
+    def test_save_job_list_atomically(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "jobs.json")
+            jcore.save_job_list(path, jcore.new_job_list())
+            with self.assertRaises(TypeError):
+                jcore.save_job_list(path, dict(jcore.new_job_list(),
+                                               bad=object()))
+            # The old list is kept, no temporary file left
+            self.assertEqual(os.listdir(folder), ["jobs.json"])
+            self.assertIn("jobs", jcore.load_job_list(path))
+            # Its permissions are kept (not private as a temporary file)
+            if os.name == "posix":
+                os.chmod(path, 0o664)
+                jcore.save_job_list(path, jcore.new_job_list())
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o664)
+
+    def test_host_key_checked_against_known_hosts(self):
+        import paramiko
+        key, other = (paramiko.ECDSAKey.generate() for _ in range(2))
+        folder = tempfile.mkdtemp(dir=self.folder.name)
+        path = os.path.join(folder, ".ssh", "known_hosts")
+        asked = []
+
+        def confirm(answer):
+            def func(host, kind, fingerprint):
+                asked.append((host, kind, fingerprint))
+                return answer
+            return func
+
+        # A new host: refused unless confirmed, then saved and known
+        with self.assertRaises(jcluster.HostKeyError):
+            jcluster.check_host_key(path, "node1", key, confirm(False))
+        self.assertFalse(os.path.exists(path))
+        jcluster.check_host_key(path, "node1", key, confirm(True))
+        self.assertEqual(asked[-1], ("node1", key.get_name(),
+                                     jcluster.fingerprint(key)))
+        jcluster.check_host_key(path, "node1", key)
+        # A changed key: refused, without asking, with both fingerprints
+        # and the line of the known key
+        asked.clear()
+        with self.assertRaisesRegex(jcluster.HostKeyError,
+                                    "has changed") as caught:
+            jcluster.check_host_key(path, "node1", other, confirm(True))
+        self.assertEqual(asked, [])
+        self.assertIn(jcluster.fingerprint(other), str(caught.exception))
+        self.assertIn("line 1", str(caught.exception))
+        # Hashed names (HashKnownHosts); lines with markers or that can't
+        # be read are skipped (not a reason to refuse the file)
+        hashed = paramiko.HostKeys.hash_host("node2")
+        with open(path, "a") as file:
+            file.write(f"{hashed} {other.get_name()} {other.get_base64()}\n"
+                       f"@revoked node3 {key.get_name()} {key.get_base64()}"
+                       f"\nnode3 ssh-ed25519 not-base64\n")
+        jcluster.check_host_key(path, "node2", other)
+        with self.assertRaisesRegex(jcluster.HostKeyError, "changed"):
+            jcluster.check_host_key(path, "node2", key)
+        jcluster.check_host_key(path, "node3", key, confirm(True))
+
+        # The connection checks the key before any login
+        class Options:
+            key_types = ("ssh-ed25519", key.get_name(), "rsa-sha2-512")
+
+        class Transport:
+            authenticated = False
+            closed = False
+
+            def __init__(self, _sock):
+                self.options = Options()
+
+            def get_security_options(self):
+                return self.options
+
+            def start_client(self, timeout=None):
+                pass
+
+            def get_remote_server_key(self):
+                return other
+
+            def close(self):
+                Transport.closed = True
+
+            def auth_publickey(self, *_args):
+                Transport.authenticated = True
+
+            auth_interactive = auth_none = auth_publickey
+
+            def is_authenticated(self):
+                return Transport.authenticated
+
+        class Paramiko:
+            pass
+        Paramiko.Transport = Transport
+        connection = jcluster.SlurmConnection("node1", "me",
+                                              known_hosts=path)
+        originals = (jcluster.paramiko_module,
+                     jcluster.socket.create_connection)
+        jcluster.paramiko_module = lambda: Paramiko
+        jcluster.socket.create_connection = lambda *a, **k: object()
+        try:
+            with self.assertRaisesRegex(jcluster.HostKeyError, "changed"):
+                connection.connect()
+        finally:
+            jcluster.paramiko_module, \
+                jcluster.socket.create_connection = originals
+        self.assertFalse(Transport.authenticated)
+        self.assertTrue(Transport.closed)
+        self.assertFalse(connection.connected)
+
+    def test_changed_host_key_removed_as_ssh_keygen(self):
+        import paramiko
+        old, new = (paramiko.ECDSAKey.generate() for _ in range(2))
+        folder = tempfile.mkdtemp(dir=self.folder.name)
+        path = os.path.join(folder, "known_hosts")
+        line = f"{old.get_name()} {old.get_base64()}"
+        with open(path, "w") as file:
+            file.write(f"node1,10.0.0.1 {line}\n"
+                       f"{paramiko.HostKeys.hash_host('node1')} {line}\n"
+                       f"other {line}\n"
+                       f"@revoked node1 {line}x\n")
+        os.chmod(path, 0o644)
+        with open(path) as file:
+            before = file.read()
+        with self.assertRaises(jcluster.HostKeyError) as caught:
+            jcluster.check_host_key(path, "node1", new)
+        error = caught.exception
+        self.assertEqual((error.reason, error.host, error.path),
+                         ("changed", "node1", path))
+        # As ssh-keygen -R: the whole lines naming it (plain or hashed),
+        # the other hosts and markers kept, a backup in known_hosts.old
+        self.assertEqual(jcluster.remove_known_host(path, "node1"), 2)
+        with open(path) as file:
+            self.assertEqual(file.read(), f"other {line}\n"
+                                          f"@revoked node1 {line}x\n")
+        with open(path + ".old") as file:
+            self.assertEqual(file.read(), before)
+        if os.name == "posix":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+        # Then the new key is a new host (to confirm)
+        jcluster.check_host_key(path, "node1", new, lambda *a: True)
+        # The Workflow manager removes it and connects again
+        manager = self.make_manager()
+        try:
+            with open(path, "w") as file:
+                file.write(f"node1 {line}\n")
+            reconnected = []
+            manager.toggle_connection = lambda: reconnected.append(True)
+            manager.remove_host_key_and_reconnect(jcluster.HostKeyError(
+                "changed", "changed", "node1", path))
+            with open(path) as file:
+                self.assertEqual(file.read(), "")
+            self.assertEqual(reconnected, [True])
+        finally:
+            self.dispose(manager)
+
+    def test_command_timeout(self):
+        # A command that doesn't end: TimeoutError, its channel closed,
+        # the connection kept; opening a channel has a timeout too
+        class Channel:
+            closed = False
+
+            def settimeout(self, _t):
+                pass
+
+            def exec_command(self, _c):
+                pass
+
+            def exit_status_ready(self):
+                return False
+
+            def recv_ready(self):
+                return False
+
+            def recv_stderr_ready(self):
+                return False
+
+            def close(self):
+                Channel.closed = True
+
+        class Transport:
+            timeouts = []
+
+            def is_active(self):
+                return True
+
+            def open_session(self, timeout=None):
+                Transport.timeouts.append(timeout)
+                return Channel()
+
+        connection = jcluster.SlurmConnection("host", "me")
+        connection.transport = Transport()
+        with self.assertRaises(TimeoutError):
+            connection.run("sacct", timeout=0.1)
+        self.assertEqual(Transport.timeouts, [0.1])
+        self.assertTrue(Channel.closed)
+        self.assertTrue(connection.connected)
 
     def test_status_of_a_killed_run(self):
         run = tempfile.mkdtemp(dir=self.folder.name)
@@ -853,7 +1068,50 @@ class JobManagerTest(unittest.TestCase):
         finally:
             self.dispose(manager)
 
-    # Custom scripts
+    def test_mark_stuck_jobs_as_failed(self):
+        slurm = dict(jcore.SLURM_DEFAULTS, host="cluster", user="me")
+        purged = jcore.make_job(1, self.template, name="purged")
+        purged.update(status=jcore.RUNNING, slurm_id="77", resources=slurm,
+                      run_folder=tempfile.mkdtemp(dir=self.folder.name))
+        lost = jcore.make_job(2, self.template, name="lost")
+        lost.update(status=jcore.RUNNING, pid=999999999, host="gone-host",
+                    resources={"target": jcore.LOCAL,
+                               "python": sys.executable},
+                    run_folder=tempfile.mkdtemp(dir=self.folder.name))
+        manager = self.make_manager()
+        try:
+            manager.open_list_file(self.write_list([purged, lost]))
+            manager.fill_table()
+            jobs = manager.jobs
+            manager.table.selectAll()
+            with self.assertRaises(ValueError):
+                manager.remove_jobs.__wrapped__(manager)
+            manager.mark_jobs_failed()
+            self.assertEqual([j["status"] for j in jobs],
+                             [jcore.FAILED] * 2)
+            self.assertIn("marked as failed", jobs[1]["message"])
+            with open(manager.list_path) as file:
+                saved = json.load(file)
+            self.assertEqual([j["status"] for j in saved["jobs"]],
+                             [jcore.FAILED] * 2)
+            manager.remove_jobs()
+            self.assertEqual(manager.jobs, [])
+        finally:
+            self.dispose(manager)
+
+    def test_reopened_stopping_job_keeps_its_stop(self):
+        job, proc = self.slow_job(1, 60.0)
+        job["status"] = jcore.STOPPING
+        manager = self.make_manager()
+        try:
+            manager.open_list_file(self.write_list([job]))
+            self.assertEqual(manager.jobs[0]["status"], jcore.STOPPING)
+            self.assertIn(1, manager.stop_times)
+        finally:
+            proc.kill()
+            proc.wait(10)
+            self.dispose(manager)
+
     def write_cli(self, folder):
         path = os.path.join(folder, "cli_tool.py")
         with open(path, "w") as stream:

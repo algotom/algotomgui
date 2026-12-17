@@ -232,6 +232,12 @@ class DataReductionTest(unittest.TestCase):
                  for i in tab.stats_table.selectedIndexes()], [(1, 2)])
             tab.use_statistics()
             self.assertTrue(tab.check_global.isChecked())
+            # Statistics of another cropping are cleared
+            tab.crop_spins[0][0].setValue(2)
+            self.assertEqual(tab.stats_table.rowCount(), 0)
+            self.assertIsNone(tab.statistics)
+            self.assertFalse(tab.btn_use_stats.isEnabled())
+            tab.crop_spins[0][0].setValue(1)
             self.assertAlmostEqual(float(tab.edit_max.text()),
                                    float(self.volumes[1][1:].max()), places=4)
             tab.spin_factor.setValue(2)
