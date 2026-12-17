@@ -158,7 +158,8 @@ class JobManagerTest(unittest.TestCase):
         # A shared flat field (no scan name in its path) is kept
         shared = os.path.join(self.folder.name, "flat_shared.hdf")
         if not os.path.exists(shared):
-            os.symlink(self.scans[0]["flat"], shared)
+            # A copy: symbolic links need extra privileges on Windows
+            shutil.copyfile(self.scans[0]["flat"], shared)
         template = json.loads(json.dumps(self.template))
         template["inputs"]["flat"]["path"] = shared
         params, _ = jcore.apply_dataset(template, self.scans[1]["data"])

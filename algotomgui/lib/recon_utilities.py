@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 import weakref
 import importlib.util
 from datetime import datetime
@@ -90,6 +91,46 @@ def check_local_run(owner=None):
         raise ValueError(f"A workflow is running on this computer: "
                          f"{title}.\nOnly one workflow runs at a time: wait "
                          f"for it to end, or stop it.")
+
+
+# A run recorded as running but whose output is older is taken as stopped
+# (killed) by hdf_being_written
+STALE_RUN_S = 600
+
+
+def hdf_being_written(path):
+    """Message if an HDF file is written by a running script (opening it
+    could make the script fail on Windows), else None: a run of this
+    application, or a run folder whose record (parameters.json) says
+    running and whose file was modified recently."""
+    path = os.path.abspath(path)
+    for owner, title in list(RUNNERS.items()):
+        try:
+            folders = owner.local_run_folders()
+        except (AttributeError, RuntimeError):
+            continue
+        for folder in folders:
+            folder = os.path.abspath(folder)
+            try:
+                inside = os.path.commonpath([folder, path]) == folder
+            except ValueError:
+                # Different drives
+                continue
+            if inside:
+                return (f"{path}\nis being written by a running script "
+                        f"({title}).\nOpen it when the run has ended.")
+    record = os.path.join(os.path.dirname(path), core.RECON_PARAMS_JSON)
+    try:
+        with open(record, "r") as file:
+            status = json.load(file).get("status")
+        recent = time.time() - os.path.getmtime(path) < STALE_RUN_S
+    except (OSError, ValueError, AttributeError):
+        return None
+    if status == "running" and recent:
+        return (f"{path}\nis being written by a running script (its "
+                f"record, {core.RECON_PARAMS_JSON}, says 'running').\n"
+                f"Open it when the run has ended.")
+    return None
 
 
 # Workflow parameters only (Get from tab): no inputs or output base needed

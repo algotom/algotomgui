@@ -1469,11 +1469,13 @@ def open_hdf(file_path):
 
 def open_hdf_swmr(file_path):
     """HDF file opened for reading while another process writes it in SWMR
-    mode (plain read mode for files not written in SWMR mode)."""
+    mode (plain read mode for files not written in SWMR mode); not locked
+    on Windows (see recon_core.HDF_LOCKING): keep it open briefly."""
+    from algotomgui.lib.recon_core import open_hdf_unlocked
     try:
-        return h5py.File(file_path, "r", swmr=True)
+        return open_hdf_unlocked(file_path, "r", swmr=True)
     except (OSError, ValueError):
-        return h5py.File(file_path, "r")
+        return open_hdf_unlocked(file_path, "r")
 
 
 def run_progress(run_folder, fmt, hdf_name="reconstruction.hdf",

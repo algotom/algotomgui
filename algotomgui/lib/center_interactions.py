@@ -391,6 +391,10 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
     def local_run_active(self):
         return self.process is not None
 
+    def local_run_folders(self):
+        return [self.output_folder] if self.process is not None and \
+            self.output_folder else []
+
     def process_running(self):
         return self.process is not None and self.process.is_running()
 

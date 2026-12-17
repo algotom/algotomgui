@@ -2010,6 +2010,11 @@ class JobManager(BaseLogic, JobManagerUI):
             j for j in self.local_jobs(jcore.RUNNING, jcore.STOPPING)
             if j.get("host") == self.this_host])
 
+    def local_run_folders(self):
+        return [j["run_folder"] for j in self.local_jobs(
+            jcore.RUNNING, jcore.STOPPING)
+            if j.get("host") == self.this_host and j.get("run_folder")]
+
     def start_next_local(self):
         """Start the first queued local job, if none is running and no tab
         runs a workflow."""

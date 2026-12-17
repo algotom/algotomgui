@@ -122,6 +122,22 @@ RECON_DATA_KEY = "entry/data/data"
 RECON_INDEX_KEY = "entry/data/slice_index"
 RECON_PARAMS_KEY = "entry/parameters"
 RECON_PARAMS_JSON = "parameters.json"
+# Windows file locks are mandatory: a reader's lock makes the SWMR writer of
+# another process fail. Used only for the SWMR outputs and their live reads.
+HDF_LOCKING = False if os.name == "nt" else None
+
+
+def open_hdf_unlocked(path, mode, **kwargs):
+    """h5py.File without file locking on Windows. HDF5 refuses to open a
+    file already open in this process with another locking setting: the
+    default one is then used."""
+    if HDF_LOCKING is not None:
+        try:
+            return h5py.File(path, mode, locking=HDF_LOCKING, **kwargs)
+        except OSError as error:
+            if "locking flag" not in str(error):
+                raise
+    return h5py.File(path, mode, **kwargs)
 
 
 class Cancelled(Exception):
@@ -1383,7 +1399,7 @@ class SwmrWriter:
         for attempt in range(self.attempts):
             try:
                 # libver="latest" is required by SWMR
-                return h5py.File(self.path, "r+", libver="latest")
+                return open_hdf_unlocked(self.path, "r+", libver="latest")
             except (OSError, BlockingIOError):
                 if attempt == self.attempts - 1:
                     raise
@@ -1397,7 +1413,7 @@ class SwmrWriter:
         image = images[0]
         count = len(images)
         if not self.created:
-            with h5py.File(self.path, "w", libver="latest") as file:
+            with open_hdf_unlocked(self.path, "w", libver="latest") as file:
                 file.create_dataset(
                     RECON_DATA_KEY, (len(self.indices),) + image.shape,
                     dtype=np.float32, chunks=(1,) + image.shape)

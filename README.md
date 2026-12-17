@@ -8,8 +8,8 @@ from browsing raw data and tuning parameters to full reconstruction, data
 reduction and batch processing on a local computer or on a Slurm cluster. It also makes distortion correction, vertical reconstruction, and half-acquisition reconstruction accessible with just a few clicks.
 
 
-Distinctive design principles
-=============================
+Design principles
+=================
 There are many GUIs for processing tomographic data, some of which also support workflow design. However, AlgotomGUI has 
 several distinctive features:
 - Simple yet flexible. It supports HDF/NXS files with different naming conventions, provides built-in workflows, and allows users 
@@ -33,32 +33,32 @@ Features
   **Find...** or Ctrl+F to search the text); inspect HDF trees;
   convert tif stacks to HDF and HDF slices to tif; edit Python scripts.
 
-  ![data_browser](figs/data_browser.png)
+  ![data_browser](https://github.com/algotom/algotomgui/raw/main/figs/data_browser.png)
 
 - **Read rules for tomography beamline**: tell the GUI where your HDF/NeXus files
   keep the projections, angles, flat and dark fields (separate datasets, or
   one dataset with an *image key*, as at Diamond Light Source). Inputs are
   then filled automatically.
 
-  ![rule](figs/read_rule.png)
+  ![rule](https://github.com/algotom/algotomgui/raw/main/figs/read_rule.png)
 
 - **Reconstruction**: flat-field and distortion correction, cropping,
   downsampling, zinger and ring removal, phase filter, automatic or manual
   center finding, and FBP/DFI/Gridrec and other Algotom methods, on CPU or
   GPU. Standard (180°) and half-acquisition (360°) scans are supported.
 
-  ![slice](figs/slice_reconstruction.png)
+  ![slice](https://github.com/algotom/algotomgui/raw/main/figs/slice_reconstruction.png)
 
 - **Flexible selection** and combination of ring removal methods.
 
-  ![ring](figs/ring_method.png)
+  ![ring](https://github.com/algotom/algotomgui/raw/main/figs/ring_method.png)
 
 - **Manual center finding**: Tools for visually determining the center of rotation 
   using sinograms, projections, reconstructed slices, or vertical slices when 
   automated methods are unreliable due to motion artifacts, uncorrected distortions, 
   blurry images, or missing angles. Supports both standard and half-acquisition scans.
 
-  ![center_finding](figs/center_finding.png)
+  ![center_finding](https://github.com/algotom/algotomgui/raw/main/figs/center_finding.png)
 
 - **Vertical reconstruction**, a distinctive Algotom feature: reconstruct
   vertical slices, along the rotation axis, directly from the projections,
@@ -67,25 +67,25 @@ Features
   sections of interest from large datasets or thin samples, saving time and storage. This feature also 
   simplifies the processing of limited-angle tomography data.
 
-  ![ver_rec](figs/vertical_reconstruction.png)
+  ![ver_rec](https://github.com/algotom/algotomgui/raw/main/figs/vertical_reconstruction.png)
 
 - **Parameter tuning and comparison**: reconstruct one slice with a range of
   values of a parameter, and compare up to 8 datasets side by side.
  
-  ![tuning](figs/tuning.png)
+  ![tuning](https://github.com/algotom/algotomgui/raw/main/figs/tuning.png)
 
 - **Data reduction**: crop, rescale (8/16-bit), downsample and reslice
   volumes; output to HDF, tif or MetaImage (`.mhd`, e.g. for Avizo,
   Dragonfly). Global min/max rescaling across datasets, useful for time-series tomography.
 
-  ![reduction](figs/data_reduction.png)
+  ![reduction](https://github.com/algotom/algotomgui/raw/main/figs/data_reduction.png)
 
 - **Workflow manager**: apply a workflow to many scans (e.g. scan numbers
   `74-80, 85`), and run the jobs on this computer or submit them to a Slurm
   cluster over SSH. Your own Python scripts (with or without `argparse`)
   can be run as jobs too.
 
-  ![workflow](figs/workflow.png)
+  ![workflow](https://github.com/algotom/algotomgui/raw/main/figs/workflow.png)
 
 ## Installation
 

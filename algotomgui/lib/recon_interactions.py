@@ -867,6 +867,10 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
     def local_run_active(self):
         return self.process is not None
 
+    def local_run_folders(self):
+        return [self.run_folder] if self.process is not None and \
+            self.run_folder else []
+
     @ren.safe_call
     def run_reconstruction(self):
         if self.is_busy():

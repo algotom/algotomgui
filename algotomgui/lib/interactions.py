@@ -397,9 +397,9 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             child_path = os.path.join(path, sub)
             child.setData(0, Qt.UserRole, child_path)
             try:
-                with os.scandir(child_path) as it:
+                with os.scandir(child_path) as entries:
                     has_kids = any(e.is_dir() and self.listed(e.name)
-                                   for e in it)
+                                   for e in entries)
             except OSError:
                 has_kids = False
             if has_kids:
@@ -461,6 +461,16 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             if ext in util.IMAGE_EXT:
                 self.preview_image(path)
             elif ext in util.HDF_EXT:
+                message = rutil.hdf_being_written(path)
+                if message:
+                    # Selected again later: checked again
+                    self.preview_file = None
+                    self.preview_mode = None
+                    self.show_preview_page("info")
+                    self.lbl_preview_info.setText(message)
+                    self.set_status("File being written by a running "
+                                    "script: not opened.")
+                    return
                 self.preview_hdf(path)
             elif ext in util.MHD_EXT:
                 self.preview_mhd(path)
@@ -986,8 +996,9 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         """Window with the groups, datasets and attributes of an HDF
         file."""
         path = path or self.preview_file
-        if not path.lower().endswith(util.HDF_EXT):
+        if not path or not path.lower().endswith(util.HDF_EXT):
             return
+        self.check_not_written([path])
         # One window per file: shown again if already open
         windows = self.__dict__.setdefault("hdf_windows", {})
         key = os.path.abspath(path)
@@ -1075,8 +1086,20 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
             return has_tifs(path)
         return path.lower().endswith(util.HDF_EXT)
 
+    @staticmethod
+    def check_not_written(paths):
+        """Error if an HDF file is being written by a running script."""
+        for path in paths:
+            if path.lower().endswith(util.HDF_EXT):
+                message = rutil.hdf_being_written(path)
+                if message:
+                    raise ValueError(message)
+
+    @ren.safe_call
     def handle_load_action(self, load, path):
         kind, target = load
+        self.check_not_written(list(target) if kind in (
+            "compare", "reduce", "jobs") else [path])
         if kind == "compare":
             self.compare_func(list(target))
             return
