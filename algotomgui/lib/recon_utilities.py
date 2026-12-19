@@ -99,10 +99,10 @@ STALE_RUN_S = 600
 
 
 def hdf_being_written(path):
-    """Message if an HDF file is written by a running script (opening it
-    could make the script fail on Windows), else None: a run of this
-    application, or a run folder whose record (parameters.json) says
-    running and whose file was modified recently."""
+    """Message if an HDF file (or a run folder of tif files) is written by
+    a running script, else None: a run of this application, or a run
+    folder whose record (parameters.json) says running and whose output was
+    modified recently (STALE_RUN_S; an older one: the run was killed)."""
     path = os.path.abspath(path)
     for owner, title in list(RUNNERS.items()):
         try:
@@ -119,7 +119,8 @@ def hdf_being_written(path):
             if inside:
                 return (f"{path}\nis being written by a running script "
                         f"({title}).\nOpen it when the run has ended.")
-    record = os.path.join(os.path.dirname(path), core.RECON_PARAMS_JSON)
+    folder = path if os.path.isdir(path) else os.path.dirname(path)
+    record = os.path.join(folder, core.RECON_PARAMS_JSON)
     try:
         with open(record, "r") as file:
             status = json.load(file).get("status")
@@ -595,6 +596,9 @@ def make_few_slices_script(json_name, workflow="few_slices"):
         f'        status, code = "completed", 0\n'
         f'    except KeyboardInterrupt:\n'
         f'        status = "cancelled"\n'
+        f'    except GpuError as error:\n'
+        f'        # A short message, not the traceback of numba/the driver\n'
+        f'        print(error.full_message(), flush=True)\n'
         f'    finally:\n'
         f'        print(f"Ended ({{status}}): {{now()}}", flush=True)\n'
         f'    sys.exit(code)\n'
@@ -654,6 +658,10 @@ def clear_hdf_flags(path):
 STOP_TIMEOUT = 30.0
 
 
+# Terminal colour codes in a script's output (e.g. numba's), not shown
+ANSI_CODES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 class ScriptProcess:
     """A generated script run with a Python interpreter in its own process
     group; output lines are queued and written to a log file."""
@@ -691,6 +699,7 @@ class ScriptProcess:
         try:
             with self.process.stdout as stdout:
                 for line in stdout:
+                    line = ANSI_CODES.sub("", line)
                     if log is not None:
                         try:
                             log.write(line)

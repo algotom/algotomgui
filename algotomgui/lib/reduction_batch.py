@@ -71,7 +71,8 @@ class ReductionBatchDialog(QDialog):
             "Tomography scan numbers: numbers and ranges, e.g. 74-80, 85, "
             "90-100:2 (start-stop, included; start-stop:step). The latest "
             "full reconstruction of each scan is added (the highest "
-            "full_reconstruction_###). Enter adds them.")
+            "full_reconstruction_### not being written: a run still "
+            "running is skipped). Enter adds them.")
         self.edit_scans.returnPressed.connect(self.add_scans)
         grid.addWidget(QLabel("Tomography scans"), 1, 0)
         grid.addWidget(self.edit_scans, 1, 1)
@@ -162,9 +163,17 @@ class ReductionBatchDialog(QDialog):
             return
         self.on_folder_edited()
         listed = set(self.paths()) | self.existing
-        added, missing, duplicates = [], [], []
+        added, missing, duplicates, notes = [], [], [], []
         for number in numbers:
-            path = jcore.find_full_reconstruction(folder, number)
+            skipped = []
+            path = jcore.find_full_reconstruction(folder, number, skipped)
+            # Later runs still being written: not opened, skipped
+            used = ""
+            if path:
+                run = path if os.path.isdir(path) else os.path.dirname(path)
+                used = f", {os.path.basename(run)} used"
+            for run in skipped:
+                notes.append(f"{number}: {os.path.basename(run)}{used}")
             if path is None:
                 missing.append(number)
             elif os.path.abspath(path) in listed:
@@ -176,12 +185,15 @@ class ReductionBatchDialog(QDialog):
         parts = [f"{len(added)} scan(s) added"
                  + (f": {self.numbers_text(added)}" if added else "") + "."]
         if missing:
-            parts.append(f"No full reconstruction ({core.FULL_PREFIX}###) "
-                         f"in {folder}, skipped: "
+            parts.append(f"No full reconstruction "
+                         f"({core.FULL_PREFIX}###) in {folder}, skipped: "
                          f"{self.numbers_text(missing)}.")
+        if notes:
+            parts.append("Still being written, skipped: "
+                         + "; ".join(notes) + ".")
         if duplicates:
             parts.append(f"Already listed: {self.numbers_text(duplicates)}.")
-        self.set_status(" ".join(parts), error=bool(missing))
+        self.set_status(" ".join(parts), error=bool(missing or notes))
 
     @staticmethod
     def numbers_text(numbers):

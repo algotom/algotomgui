@@ -691,6 +691,66 @@ class FewSlicesTabTest(unittest.TestCase):
         finally:
             other.close()
 
+    def test_gpu_failure_gives_a_short_message(self):
+        """A GPU reconstruction that fails (here, as a driver crash on
+        Windows: OSError) ends the run with one message and suggestions,
+        not numba's traceback; the tab shows it."""
+        from unittest import mock
+        # The script's Python: numba sees a GPU, the GPU FBP fails
+        site = os.path.join(self.folder.name, "site")
+        os.makedirs(site)
+        with open(os.path.join(site, "sitecustomize.py"), "w") as file:
+            file.write(
+                "import numba.cuda\n"
+                "import algotom.rec.reconstruction as rec\n"
+                "numba.cuda.is_available = lambda: True\n"
+                "original = rec.fbp_reconstruction\n"
+                "def fbp(*args, gpu=False, **kwargs):\n"
+                "    if gpu:\n"
+                "        raise OSError('exception: access violation reading "
+                "0xFFFFFFFFFFFFFFFF')\n"
+                "    return original(*args, gpu=gpu, **kwargs)\n"
+                "rec.fbp_reconstruction = fbp\n")
+        tab = self.tab
+        statuses = []
+        tab.status_func = statuses.append
+        tab.set_input("metadata", self.paths["metadata"])
+        tab.set_input("flat", self.paths["flat"])
+        tab.check_gpu.setChecked(True)
+        tab.edit_center.setText("47.5")
+        rutil.set_settings(output_base=os.path.join(self.folder.name, "out"))
+        shown = []
+        path = os.pathsep.join(filter(None, [site, os.environ.get(
+            "PYTHONPATH", "")]))
+        with mock.patch.dict(os.environ, {"PYTHONPATH": path}), \
+                mock.patch("algotomgui.lib.recon_interactions.QMessageBox."
+                           "critical", lambda *a: shown.append(a[1:])):
+            tab.run_reconstruction()
+            self.wait()
+        log = tab.text_log.toPlainText()
+        self.assertIn(core.GPU_ERROR_MESSAGE, log)
+        self.assertIn("(Cause: OSError: exception: access violation", log)
+        self.assertNotIn("Traceback", log)
+        self.assertIn("Ended (failed)", log)
+        self.assertEqual(shown, [("GPU reconstruction failed",
+                                  core.GPU_ERROR_MESSAGE)])
+        self.assertTrue(statuses[-1].startswith("GPU reconstruction failed"))
+        # The run record (job status): the message on one line
+        with open(os.path.join(tab.run_folder, "parameters.json")) as file:
+            status = json.load(file)["status"]
+        self.assertTrue(status.startswith("failed: GPU reconstruction "
+                                          "failed: the NVIDIA driver"))
+        self.assertNotIn("\n", status)
+        # A crash (Linux: SIGSEGV) of a GPU run: the same suggestions
+        params = {"reconstruction": {"method": "FBP", "gpu": True}}
+        self.assertIn("probably because the NVIDIA driver",
+                      core.gpu_failure("", -11, params))
+        self.assertIsNone(core.gpu_failure("", -11, {"reconstruction": {
+            "method": "FBP", "gpu": False}}))
+        self.assertIsNone(core.gpu_failure("Ended (failed)", 1, params))
+        # Terminal colour codes are not kept in the log
+        self.assertNotIn("\x1b[", log)
+
     def test_run_creates_run_folder_with_script_and_shows_slices(self):
         tab = self.tab
         tab.set_input("metadata", self.paths["metadata"])

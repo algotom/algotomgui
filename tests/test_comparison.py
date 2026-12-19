@@ -152,6 +152,39 @@ class ComparisonViewerTest(unittest.TestCase):
         self.tab.add_paths([self.paths[0], path])
         self.assertFalse(self.tab.check_sync.isChecked())
 
+    def test_file_being_written_is_skipped(self):
+        """An HDF file of a running reconstruction is not opened (a
+        reader's lock can make its writer fail); the user is told."""
+        import json
+        run = os.path.join(self.folder.name, "scan_00118",
+                           "full_reconstruction_002")
+        os.makedirs(run)
+        path = os.path.join(run, "full_reconstruction.hdf")
+        with h5py.File(path, "w") as file:
+            file["entry/data/data"] = np.zeros((2, 4, 4), np.float32)
+        record = os.path.join(run, "parameters.json")
+        with open(record, "w") as file:
+            json.dump({"status": "running"}, file)
+        warnings = []
+        original = QMessageBox.warning
+        QMessageBox.warning = staticmethod(
+            lambda *args, **kwargs: warnings.append(args[2]))
+        try:
+            self.tab.add_paths([path, self.paths[0]])
+            self.assertEqual([d.path for d in self.tab.datasets],
+                             [self.paths[0]])
+            self.assertIn(os.path.join("scan_00118",
+                                       "full_reconstruction_002",
+                                       "full_reconstruction.hdf")
+                          + ": still being written", warnings[0])
+            # The run has ended: added
+            with open(record, "w") as file:
+                json.dump({"status": "completed"}, file)
+            self.tab.add_paths([path])
+            self.assertEqual(len(self.tab.datasets), 2)
+        finally:
+            QMessageBox.warning = original
+
     def test_at_most_eight_datasets(self):
         warnings = []
         original = QMessageBox.warning

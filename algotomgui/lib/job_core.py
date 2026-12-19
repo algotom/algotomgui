@@ -574,12 +574,26 @@ def has_dark_flat(path):
         path, [scan_key("flat"), scan_key("dark")])) == 2
 
 
-def find_full_reconstruction(base, number):
+def being_written(path):
+    """True if a reconstruction (HDF file, or folder of tif files) is still
+    being written by a running script (rutil.hdf_being_written: the record
+    of its run says running, and it changed recently), or an HDF file is
+    flagged as open for write: not usable as a complete dataset."""
+    path = os.path.abspath(path)
+    if rutil.hdf_being_written(path):
+        return True
+    return os.path.isfile(path) and path.lower().endswith(util.HDF_EXT) \
+        and rutil.hdf_left_open(path)
+
+
+def find_full_reconstruction(base, number, skipped=None):
     """The latest full reconstruction of a scan, input of a data
     reduction: <base>/<scan folder>/full_reconstruction_###/
-    full_reconstruction.hdf (the highest ###; its folder of rec_#####.tif
-    files if it has no HDF file), the scan folder being named by the scan
-    number (e.g. scan_00075). None if not found."""
+    full_reconstruction.hdf (the highest ### not being written; its
+    folder of rec_#####.tif files if it has no HDF file), the scan folder being
+    named by the scan number (e.g. scan_00075). None if not found.
+    skipped: a list, appended with the run folders of the later runs
+    still being written."""
     try:
         names = os.listdir(base)
     except OSError:
@@ -604,7 +618,13 @@ def find_full_reconstruction(base, number):
                 found.append((int(match.group(1)), hdf))
             elif util.find_files(run, util.TIF_EXT):
                 found.append((int(match.group(1)), run))
-    return max(found)[1] if found else None
+    for _number, path in sorted(found, reverse=True):
+        if not being_written(path):
+            return path
+        if skipped is not None:
+            skipped.append(path if os.path.isdir(path)
+                           else os.path.dirname(path))
+    return None
 
 
 def pair_dark_flat(tomo, dark_flat):
@@ -890,6 +910,20 @@ def last_error(run_folder):
     return ""
 
 
+def gpu_crash_message(run_folder, returncode):
+    """One-line GPU message of a run that crashed (e.g. in the NVIDIA
+    driver) while using the GPU, or ''."""
+    try:
+        with open(os.path.join(run_folder or "", core.RECON_PARAMS_JSON),
+                  "r", encoding="utf-8") as file:
+            params = json.load(file)
+    except (OSError, ValueError):
+        return ""
+    message = core.gpu_failure("", returncode, params)
+    return " ".join(line.strip() for line in message.splitlines()) \
+        if message else ""
+
+
 def finished_status(run_folder, returncode=None):
     """Final status of a run whose process ended."""
     status, message = record_status(run_folder)
@@ -898,6 +932,9 @@ def finished_status(run_folder, returncode=None):
                                    if status == FAILED else "")
     if returncode == 0:
         return COMPLETED, ""
+    crash = gpu_crash_message(run_folder, returncode)
+    if crash:
+        return FAILED, crash
     if status == RUNNING:
         return FAILED, "interrupted (the process was killed)"
     error = last_error(run_folder)

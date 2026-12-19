@@ -432,6 +432,7 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
             python, script, os.path.join(run_folder, rutil.RUN_LOG))
         self.output_folder = run_folder
         self.run_format = output["format"]
+        self.run_params = params
         self.slices = {"row": None,
                        "centers": core.center_list(params["centers"]),
                        "numbers": [],
@@ -504,6 +505,12 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
             return
         if stopped:
             self.set_status(f"Stopped by the user (exit code {code}).")
+            return
+        gpu = core.gpu_failure(self.text_log.toPlainText(), code,
+                               getattr(self, "run_params", None))
+        if gpu is not None:
+            self.set_status(gpu.splitlines()[0])
+            QMessageBox.critical(self, "GPU reconstruction failed", gpu)
             return
         text = (f"The script stopped (exit code {code}). See the log "
                 f"(run.log in {self.output_folder}).")

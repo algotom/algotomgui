@@ -362,7 +362,7 @@ class AddJobsDialog(QDialog):
         self.edit_folder.setToolTip(
             "Folder of the full reconstructions (<folder>/<scan folder>/"
             "full_reconstruction_###/full_reconstruction.hdf; the latest "
-            "### of each scan is used): by default the output base "
+            "### of each scan not being written is used): by default the output base "
             "(Data browser), or the last one used. Type a folder and press "
             "Enter, or select it." if reduction else
             "Base folder of the scans' metadata files "
@@ -478,8 +478,13 @@ class AddJobsDialog(QDialog):
         if self.is_reduction():
             base = self.scan_folder()
             out = {}
+            # Runs still being written: skipped (reported in the notes)
+            self.skipped_runs = []
             for number in set(numbers):
-                path = jcore.find_full_reconstruction(base, number)
+                skipped = []
+                path = jcore.find_full_reconstruction(base, number, skipped)
+                self.skipped_runs += [f"{number}: {os.path.basename(r)}"
+                                      for r in skipped]
                 out[number] = (path or os.path.join(
                     base, f"scan_{number:05d}",
                     f"{jcore.core.FULL_PREFIX}###"), path is not None)
@@ -515,13 +520,15 @@ class AddJobsDialog(QDialog):
             return
         if numbers and self.is_reduction():
             path, exists = found[numbers[0]]
+            notes = self.skipped_notes()
             if exists:
                 self.path_edits["data"].setText(path)
                 self.show_note(f"Latest full reconstruction of scan "
-                               f"{numbers[0]}.")
+                               f"{numbers[0]}.", notes)
             else:
                 self.show_note("", [f"No full reconstruction of scan "
-                                    f"{numbers[0]} in {self.scan_folder()}."])
+                                    f"{numbers[0]} in {self.scan_folder()}."]
+                               + notes)
             return
         if numbers:
             path, exists = found[numbers[0]]
@@ -705,6 +712,7 @@ class AddJobsDialog(QDialog):
                 self.is_reduction() else "Tomography scan(s) not found"
             notes.append(f"{what} in {self.scan_folder()}: "
                          f"{', '.join(missing)}.")
+        notes += self.skipped_notes()
         if bad_df:
             notes.append("Dark-flat scan(s) not usable (not used): " +
                          "; ".join(bad_df[n] for n in sorted(bad_df)) + ".")
@@ -715,6 +723,14 @@ class AddJobsDialog(QDialog):
                          f"their dark-flat scan (Dark-flat scans, then Add "
                          f"scans).")
         self.show_note(text, notes)
+
+    def skipped_notes(self):
+        """Data reduction: the reconstructions skipped by the last search,
+        still being written."""
+        runs = getattr(self, "skipped_runs", [])
+        return [f"Full reconstruction(s) still being written, skipped (an "
+                f"earlier one is used if any): {'; '.join(runs)}."] \
+            if runs else []
 
     # Batch table
     def table_paths(self):
@@ -871,6 +887,8 @@ class JobManager(BaseLogic, JobManagerUI):
             self.show_cluster(self.last_cluster))
         self.build_menus()
         self.table.itemSelectionChanged.connect(self.on_job_selected)
+        self.table.cellDoubleClicked.connect(
+            lambda row, _col: self.edit_job_params(row))
         self.param_table.edited.connect(self.on_param_edited)
         self.param_table.failed.connect(
             lambda text: self.set_status(f"Not changed: {text}"))
@@ -1319,22 +1337,71 @@ class JobManager(BaseLogic, JobManagerUI):
             if self.list_path:
                 self.save()
 
-    def edit_params_dialog(self, title, params):
-        """Show and edit parameters (in place): True if accepted."""
+    def edit_params_dialog(self, title, params, editable=True,
+                           note="Double-click a value to edit it."):
+        """Show and edit parameters (in place): True if accepted (read-only:
+        shown only, False)."""
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         layout = QVBoxLayout(dialog)
         table = ParamTable()
-        table.set_params(params, True)
-        errors = QLabel("Double-click a value to edit it.")
+        table.set_params(params, editable)
+        errors = QLabel(note)
+        errors.setWordWrap(True)
         table.failed.connect(lambda text: errors.setText(text))
         layout.addWidget(table, 1)
         layout.addWidget(errors)
-        dialog_buttons(dialog, layout)
+        if editable:
+            dialog_buttons(dialog, layout)
+        else:
+            buttons = QDialogButtonBox(QDialogButtonBox.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
         geometry = self.window().geometry()
         dialog.resize(round(geometry.width() * 0.45),
                       round(geometry.height() * 0.7))
-        return dialog.exec() == QDialog.Accepted
+        run = getattr(self, "exec_params_dialog", None) or \
+            (lambda d, t: d.exec())
+        return run(dialog, table) == QDialog.Accepted and editable
+
+    @staticmethod
+    def params_editable(job):
+        """A job's parameters can be edited before it runs (draft), or
+        before it is retried (failed, cancelled)."""
+        return job["status"] in (jcore.DRAFT, jcore.FAILED,
+                                 jcore.CANCELLED)
+
+    def edit_job_params(self, row):
+        """Double-click on a job, or Edit parameters...: its parameters in
+        a window (read-only once it is queued, running or completed)."""
+        if not 0 <= row < len(self.jobs):
+            return
+        job = self.jobs[row]
+        editable = self.params_editable(job)
+        params = copy.deepcopy(job["params"])
+        title = f"{job['name']} (job {job['id']:03d}, " \
+                f"{job['workflow_name']}): parameters"
+        note = "Double-click a value to edit it." if editable else \
+            f"Read-only: the job is {job['status']} (parameters can be " \
+            f"edited for draft, failed or cancelled jobs)."
+        if not self.edit_params_dialog(title, params, editable, note):
+            return
+        if params == job["params"]:
+            return
+        dataset_changed = jcore.dataset_of(params) != \
+            jcore.dataset_of(job["params"])
+        job["params"] = params
+        # The user took over the parameters checked when the job was added
+        job["problems"] = []
+        if dataset_changed:
+            job["name"] = jcore.job_name_of(jcore.dataset_of(params),
+                                            jcore.workflow_of(params))
+        self.update_row(row)
+        self.save()
+        if self.details_job is job:
+            self.show_details(job)
+        self.set_status(f"Parameters of job {job['id']:03d} "
+                        f"({job['name']}) changed.")
 
     # Jobs: adding
     def next_id(self):
@@ -1861,6 +1928,13 @@ class JobManager(BaseLogic, JobManagerUI):
         if self.table.itemAt(position) is None:
             return
         menu = QMenu(self)
+        row = self.table.rowAt(position.y())
+        job = self.jobs[row] if 0 <= row < len(self.jobs) else None
+        if job is not None:
+            menu.addAction("Edit parameters..." if self.params_editable(job)
+                           else "Show parameters...").triggered.connect(
+                lambda _c=False, r=row: self.edit_job_params(r))
+            menu.addSeparator()
         for text, func in (("Remove", self.remove_jobs),
                            ("Cancel", self.cancel_jobs),
                            ("Retry", self.retry_jobs),
@@ -2456,8 +2530,13 @@ class JobManager(BaseLogic, JobManagerUI):
                 if final in jcore.FINAL:
                     status = final
                 else:
-                    message = (jcore.last_error(job["run_folder"]) or
-                               f"Slurm: {state}, exit code {exit_code}")
+                    # Exit code "0:11": killed by SIGSEGV (a crash)
+                    sig = str(exit_code).partition(":")[2]
+                    crash = jcore.gpu_crash_message(
+                        job["run_folder"], -int(sig)) \
+                        if sig.isdigit() and int(sig) else ""
+                    message = (crash or jcore.last_error(job["run_folder"])
+                               or f"Slurm: {state}, exit code {exit_code}")
                 self.set_job_status(job, status, message)
             else:
                 job["status"] = status

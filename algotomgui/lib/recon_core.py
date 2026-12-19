@@ -10,6 +10,7 @@ import os
 import re
 import json
 import time
+import warnings
 from datetime import datetime
 from pathlib import Path
 import numpy as np
@@ -144,6 +145,71 @@ def open_hdf_unlocked(path, mode, **kwargs):
 
 class Cancelled(Exception):
     """Raised when a run is cancelled."""
+
+
+GPU_ERROR_MESSAGE = (
+    "GPU reconstruction failed: the NVIDIA driver could not be used by "
+    "numba.\n"
+    "To fix:\n"
+    " - uncheck \"Use GPU\" in the reconstruction step to run on the CPU, "
+    "or\n"
+    " - update the NVIDIA driver, or the CUDA version used by numba, so "
+    "that they are compatible.")
+# Exit codes of a crash in native code (e.g. in the NVIDIA driver): Linux
+# SIGSEGV; Windows access violation (0xC0000005, unsigned and signed)
+CRASH_CODES = (-11, 139, 3221225477, -1073741819)
+
+
+class GpuError(RuntimeError):
+    """A GPU reconstruction failed (e.g. a driver not compatible with
+    numba): str() is the message on one line (run records, job status),
+    full_message() the message to print."""
+
+    def __init__(self, cause):
+        self.cause = f"{type(cause).__name__}: {cause}".strip()
+        super().__init__(" ".join(line.strip() for line in
+                                  GPU_ERROR_MESSAGE.splitlines()))
+
+    def full_message(self):
+        return f"{GPU_ERROR_MESSAGE}\n(Cause: {self.cause})"
+
+
+def run_on_gpu(func, *args, **kwargs):
+    """func(*args, **kwargs) on the GPU: any error becomes a GpuError (a
+    short message instead of the traceback of numba/the driver)."""
+    try:
+        from numba.core.errors import NumbaPerformanceWarning
+        warnings.filterwarnings("ignore", category=NumbaPerformanceWarning)
+    except Exception:
+        pass
+    try:
+        return func(*args, **kwargs)
+    except (Cancelled, KeyboardInterrupt, MemoryError):
+        raise
+    except Exception as error:
+        raise GpuError(error) from None
+
+
+def gpu_requested(params):
+    """True if a run of these parameters uses the GPU (FBP, BPF or the
+    vertical back-projection with Use GPU)."""
+    if params.get("method") == "vertical":
+        return bool((params.get("vertical") or {}).get("gpu"))
+    recon = params.get("reconstruction") or {}
+    return bool(recon.get("gpu")) and recon.get("enable", True) and \
+        recon.get("method") in ("FBP", "BPF", "Vertical")
+
+
+def gpu_failure(log_text, returncode=None, params=None):
+    """The GPU message of a failed run, or None: the run reported a
+    GpuError, or crashed (CRASH_CODES) while using the GPU."""
+    if GPU_ERROR_MESSAGE.splitlines()[0] in (log_text or ""):
+        return GPU_ERROR_MESSAGE
+    if returncode in CRASH_CODES and params and gpu_requested(params):
+        first, rest = GPU_ERROR_MESSAGE.split("\n", 1)
+        return ("The script crashed, probably because the NVIDIA driver "
+                "could not be used by numba.\n" + rest)
+    return None
 
 
 def check_cancel(cancel_event):
@@ -1064,7 +1130,8 @@ def vertical_center_slices(source, centers, options, save, progress=None,
             for k, index in enumerate(group):
                 check_cancel(cancel_event)
                 args = (chunk, sub_angles, xlist, ylist, centers[index])
-                slices[k] += vrec.vertical_back_projection_gpu(
+                slices[k] += run_on_gpu(
+                    vrec.vertical_back_projection_gpu,
                     *args, edge_pad=ramp_before is None) if gpu else \
                     vrec.vertical_back_projection_cpu(
                         *args, edge_pad=ramp_before is None)
@@ -1323,16 +1390,13 @@ def reconstruct_sinograms(sinograms, center, angles, params, scan_type,
         apply_log = False
     common = {"angles": angles, "apply_log": apply_log,
               "ratio": options["ratio"]}
-    if method == "FBP":
-        out = rec.fbp_reconstruction(
-            sinograms, center, filter_name=options["filter_name"],
-            gpu=bool(recon.get("gpu")) and gpu_available(), ncore=ncore,
-            **common)
-    elif method == "BPF":
-        out = rec.bpf_reconstruction(
-            sinograms, center, filter_name=options["filter_name"],
-            gpu=bool(recon.get("gpu")) and gpu_available(), ncore=ncore,
-            **common)
+    if method in ("FBP", "BPF"):
+        func = rec.fbp_reconstruction if method == "FBP" else \
+            rec.bpf_reconstruction
+        gpu = bool(recon.get("gpu")) and gpu_available()
+        out = (run_on_gpu if gpu else lambda f, *a, **k: f(*a, **k))(
+            func, sinograms, center, filter_name=options["filter_name"],
+            gpu=gpu, ncore=ncore, **common)
     elif method == "DFI":
         out = rec.dfi_reconstruction(sinograms, center,
                                      filter_name=options["filter_name"],
@@ -2170,8 +2234,9 @@ def run_vertical_slices(params, progress=print, cancel_event=None):
                          f"(orientation {options['alpha']:g} degrees, center "
                          f"{center:.2f})...")
         t0 = time.monotonic()
-        images = vrec.vertical_reconstruction_multiple(
-            dataset, int(indices[0]), int(indices[-1]), center_binned,
+        images = (run_on_gpu if options["gpu"] else
+                  lambda f, *a, **k: f(*a, **k))(
+            vrec.vertical_reconstruction_multiple, dataset, int(indices[0]), int(indices[-1]), center_binned,
             alpha=options["alpha"], step_index=int(indices[1] - indices[0])
             if len(indices) > 1 else 1, angles=source.angles,
             chunk_size=size, ramp_filter=options["ramp_filter"],

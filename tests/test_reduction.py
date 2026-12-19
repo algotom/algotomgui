@@ -337,7 +337,8 @@ class DataReductionTest(unittest.TestCase):
         base = os.path.join(self.folder.name, "tomography", "processed")
         expected = {}
         for scan, run, kind in ((75, 1, "hdf"), (75, 2, "hdf"),
-                                (76, 1, "tif"), (76, 2, None)):
+                                (75, 3, "running"), (76, 1, "tif"),
+                                (76, 2, None)):
             folder = os.path.join(base, f"scan_{scan:05d}",
                                   f"full_reconstruction_{run:03d}")
             os.makedirs(folder)
@@ -346,6 +347,15 @@ class DataReductionTest(unittest.TestCase):
                 with h5py.File(path, "w") as file:
                     file["entry/data/data"] = self.volumes[0]
                 expected[scan] = path
+            elif kind == "running":
+                # Still being written: its record says so (not usable,
+                # and not to be opened)
+                running = os.path.join(folder, "full_reconstruction.hdf")
+                with h5py.File(running, "w") as file:
+                    file["entry/data/data"] = self.volumes[0]
+                with open(os.path.join(folder, "parameters.json"),
+                          "w") as file:
+                    json.dump({"status": "running"}, file)
             elif kind == "tif":
                 for index, image in enumerate(self.volumes[1]):
                     losa.save_image(os.path.join(
@@ -366,6 +376,9 @@ class DataReductionTest(unittest.TestCase):
                 status = dialog.lbl_status.text()
                 self.assertIn("2 scan(s) added: 75, 76.", status)
                 self.assertIn("skipped: 77, 78.", status)
+                self.assertIn("Still being written, skipped: 75: "
+                              "full_reconstruction_003, "
+                              "full_reconstruction_002 used.", status)
                 dialog.edit_scans.setText("76")
                 dialog.add_scans()
                 self.assertIn("Already listed: 76.",
@@ -396,6 +409,18 @@ class DataReductionTest(unittest.TestCase):
             tab.exec_batch = again
             tab.batch_add()
             self.assertEqual(len(tab.datasets), 2)
+            # Added otherwise (Add..., Data browser): refused too
+            from unittest import mock
+            warned = []
+            with mock.patch("algotomgui.lib.reduction_interactions."
+                            "QMessageBox.warning",
+                            lambda *a: warned.append(a[2])):
+                tab.add_paths([running])
+            self.assertEqual(len(tab.datasets), 2)
+            self.assertIn(os.path.join("scan_00075",
+                                       "full_reconstruction_003",
+                                       "full_reconstruction.hdf")
+                          + ": still being written, skipped", warned[0])
         finally:
             util.APP_BASE_FOLDER = None
             tab.clear_datasets()

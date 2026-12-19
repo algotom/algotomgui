@@ -18,6 +18,7 @@ import algotomgui.lib.rendering as ren
 import algotomgui.lib.utilities as util
 import algotomgui.lib.recon_core as core
 import algotomgui.lib.recon_utilities as rutil
+import algotomgui.lib.job_core as jcore
 from algotomgui.lib.base_logic import BaseLogic
 from algotomgui.lib.reduction_batch import ReductionBatchDialog
 from algotomgui.lib.dataset_picker import (VOLUMES,
@@ -150,6 +151,13 @@ class DataReduction(BaseLogic, DataReductionUI):
         keys = keys or [None] * len(paths)
         errors, added = [], 0
         for path, key in zip(paths, keys):
+            # A reconstruction still being written: not opened (a reader's
+            # lock can make its writer fail)
+            if jcore.being_written(path):
+                name = os.path.join(*os.path.normpath(path).split(
+                    os.sep)[-3:])
+                errors.append(f"{name}: still being written, skipped")
+                continue
             try:
                 path, key, all_keys, stack = open_volume(path, key)
             except Exception as error:

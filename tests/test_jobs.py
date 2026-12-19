@@ -1,3 +1,4 @@
+import copy
 import gc
 import json
 import os
@@ -374,6 +375,28 @@ class JobManagerTest(unittest.TestCase):
         self.assertIn("full_reconstruction_001",
                       jcore.find_full_reconstruction(out, 76))
         self.assertIsNone(jcore.find_full_reconstruction(out, 77))
+        # Later runs still being written: skipped (reported), not opened;
+        # a cancelled run is usable
+        for run, status in ((3, "cancelled"), (4, "running")):
+            folder = os.path.join(out, "scan_00075",
+                                  f"full_reconstruction_{run:03d}")
+            os.makedirs(folder)
+            with h5py.File(os.path.join(folder, "full_reconstruction.hdf"),
+                           "w") as file:
+                file["entry/data/data"] = np.zeros((2, 3, 3), np.float32)
+            with open(os.path.join(folder, "parameters.json"), "w") as file:
+                json.dump({"status": status}, file)
+        skipped = []
+        self.assertIn("full_reconstruction_003",
+                      jcore.find_full_reconstruction(out, 75, skipped))
+        self.assertEqual([os.path.basename(f) for f in skipped],
+                         ["full_reconstruction_004"])
+        # Recorded as running but unchanged for long: killed, usable
+        old = time.time() - rutil.STALE_RUN_S - 60
+        os.utime(os.path.join(out, "scan_00075", "full_reconstruction_004",
+                              "full_reconstruction.hdf"), (old, old))
+        self.assertIn("full_reconstruction_004",
+                      jcore.find_full_reconstruction(out, 75))
 
     def test_batch_add_by_scan_numbers(self):
         from algotomgui.lib.job_interactions import AddJobsDialog
@@ -918,6 +941,51 @@ class JobManagerTest(unittest.TestCase):
             j["status"] == jcore.RUNNING for j in manager.jobs)) or all(
             j["status"] in jcore.FINAL for j in manager.jobs), tab=manager)
         return max(running)
+
+    def test_edit_parameters_of_a_job_in_the_table(self):
+        """Double-click on a job (or right-click, Edit parameters...): its
+        parameters in a window; editable for a draft (or failed,
+        cancelled) job, read-only once it ran."""
+        manager = self.make_manager("edit_job")
+        try:
+            params = copy.deepcopy(self.template)
+            manager.jobs.append(jcore.make_job(manager.next_id(), params,
+                                               "Full reconstruction"))
+            manager.fill_table()
+            seen = []
+
+            def edit(value, accept=True):
+                def run(dialog, table):
+                    seen.append(table.editable)
+                    row = [r for r, (path, _v) in enumerate(table.rows)
+                           if path == ("center", "value")][0]
+                    if table.editable:
+                        table.item(row, 1).setText(value)
+                    return QDialog.Accepted if accept else QDialog.Rejected
+                return run
+
+            # Cancel: unchanged
+            manager.exec_params_dialog = edit("46.5", accept=False)
+            manager.table.cellDoubleClicked.emit(0, 1)
+            self.assertNotEqual(manager.jobs[0]["params"]["center"]["value"],
+                                46.5)
+            # OK: changed and saved
+            manager.exec_params_dialog = edit("46.5")
+            manager.table.cellDoubleClicked.emit(0, 1)
+            self.assertEqual(manager.jobs[0]["params"]["center"]["value"],
+                             46.5)
+            saved = jcore.load_job_list(manager.list_path)
+            self.assertEqual(saved["jobs"][0]["params"]["center"]["value"],
+                             46.5)
+            # Ran (completed): shown read-only, not changed
+            manager.jobs[0]["status"] = jcore.COMPLETED
+            manager.exec_params_dialog = edit("40.0")
+            manager.edit_job_params(0)
+            self.assertEqual(manager.jobs[0]["params"]["center"]["value"],
+                             46.5)
+            self.assertEqual(seen, [True, True, False])
+        finally:
+            self.dispose(manager)
 
     def test_tab_job_batch_add_and_local_queue(self):
         full = FullRecon()

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFileDialog, QMessageBox, QComboBox,
 
 import algotomgui.lib.rendering as ren
 import algotomgui.lib.utilities as util
+import algotomgui.lib.job_core as jcore
 import algotomgui.lib.comparison_rendering as cren
 from algotomgui.lib.base_logic import BaseLogic
 from algotomgui.lib.dataset_picker import (IMAGES,
@@ -120,7 +121,10 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
                 self.add_dataset(path, key)
                 added += 1
             except Exception as error:
-                errors.append(f"{os.path.basename(path)}: {error}")
+                # Parent folders too: e.g. scan_#####/<run>/<file>
+                name = os.path.join(*os.path.normpath(path).split(
+                    os.sep)[-3:])
+                errors.append(f"{name}: {error}")
         if added:
             self.after_datasets_changed()
             self.set_status(f"{added} dataset(s) added "
@@ -129,6 +133,11 @@ class ComparisonViewer(BaseLogic, cren.ComparisonViewerUI):
             QMessageBox.warning(self, "Datasets not added", "\n".join(errors))
 
     def add_dataset(self, path, key=None):
+        # An HDF file still being written (e.g. a running reconstruction):
+        # not opened, a reader's lock can make its writer fail
+        if path.lower().endswith(util.HDF_EXT) and jcore.being_written(path):
+            raise ValueError("still being written by a running script, "
+                             "skipped (add it when the run has ended)")
         stack, index, key, keys = open_dataset(path, key)
         panel = cren.ImagePanel(self, len(self.datasets))
         dataset = Dataset(os.path.abspath(path), key, keys, stack, index,
