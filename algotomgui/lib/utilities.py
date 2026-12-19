@@ -6,6 +6,8 @@ without GUI dependencies.
 
 import os
 import re
+import sys
+import copy
 import csv
 import math
 import json
@@ -166,9 +168,103 @@ def read_config():
 
 
 def load_config():
-    """Load the config file. Return None if missing, unreadable or not a
-    JSON dict."""
-    return read_config()[0]
+    """Load the config file, with the site presets (load_presets) for the
+    entries it doesn't have: a first run gets the presets, the user's
+    values win after that. None if there is neither."""
+    return with_presets(read_config()[0])
+
+
+# Site presets: a JSON file of the shared installation (e.g. loaded by
+# 'module load'), for the settings of a first run
+PRESETS_ENV = "ALGOTOMGUI_PRESETS"
+PRESETS_NAME = "algotomgui_presets.json"
+# Names of the presets file -> (config entry, sub-entry)
+PRESET_KEYS = {"cluster_host": ("job_slurm", "host"),
+               "cluster_user": ("job_slurm", "user"),
+               "cluster_python": ("job_python", None),
+               "local_python": ("job_local_python", None),
+               "output_base": ("job_output", None),
+               "input_base": ("base_folder", None),
+               "cluster_device": ("job_slurm", "device"),
+               "cluster_cpus": ("job_slurm", "cpus"),
+               "cluster_memory_gb": ("job_slurm", "memory_gb"),
+               "cluster_hours": ("job_slurm", "hours"),
+               "cluster_minutes": ("job_slurm", "minutes")}
+
+
+def presets_paths():
+    """Where the presets file is looked for, in order: the path in the
+    ALGOTOMGUI_PRESETS environment variable; next to the executable (the
+    packaged app); <Python environment>/etc/algotomgui/ (the shared
+    environment of a Python installation)."""
+    paths = []
+    env = os.environ.get(PRESETS_ENV, "").strip()
+    if env:
+        paths.append(os.path.expanduser(env))
+    if getattr(sys, "frozen", False):
+        paths.append(os.path.join(os.path.dirname(sys.executable),
+                                  PRESETS_NAME))
+    paths.append(os.path.join(sys.prefix, "etc", "algotomgui", PRESETS_NAME))
+    return paths
+
+
+# {tuple of the paths searched: config entries of the presets}
+_PRESETS_CACHE = {}
+
+
+def load_presets():
+    """Config entries of the first presets file found ({} if none), read
+    once per process; unknown names and unreadable files are reported on
+    the terminal and ignored."""
+    paths = tuple(presets_paths())
+    if paths not in _PRESETS_CACHE:
+        _PRESETS_CACHE[paths] = read_presets(paths)
+    return copy.deepcopy(_PRESETS_CACHE[paths])
+
+
+def read_presets(paths):
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                presets = json.load(f)
+            if not isinstance(presets, dict):
+                raise ValueError("not a JSON object")
+        except (OSError, ValueError) as error:
+            print(f"Presets file {path} ignored: {error}")
+            return {}
+        config = {}
+        for name, value in presets.items():
+            # Notes ("_about") and values left empty (a template)
+            if name.startswith("_") or value in ("", None):
+                continue
+            if name not in PRESET_KEYS:
+                print(f"Presets file {path}: unknown name '{name}' ignored "
+                      f"(known: {', '.join(PRESET_KEYS)})")
+                continue
+            key, sub = PRESET_KEYS[name]
+            if sub is None:
+                config[key] = value
+            else:
+                config.setdefault(key, {})[sub] = value
+        return config
+    return {}
+
+
+def with_presets(config):
+    """The user's config completed with the presets: entries (and Slurm
+    sub-entries) the user has, are kept."""
+    presets = load_presets()
+    if not presets:
+        return config
+    merged = dict(config or {})
+    for key, value in presets.items():
+        if key not in merged:
+            merged[key] = value
+        elif isinstance(value, dict) and isinstance(merged[key], dict):
+            merged[key] = dict(value, **merged[key])
+    return merged
 
 
 def update_config(**kwargs):

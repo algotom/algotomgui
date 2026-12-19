@@ -63,7 +63,7 @@ SLURM = "slurm"
 # Resources of a Slurm job (as cluster_runner): cores, memory, GPU, time
 SLURM_DEFAULTS = {"target": SLURM, "host": "", "user": "", "partition": "",
                   "qos": "long", "cpus": 16, "memory_gb": 32, "gpu": True,
-                  "hours": 2, "minutes": 0, "python": ""}
+                  "hours": 24, "minutes": 0, "python": ""}
 SLURM_CORES = (8, 16, 32, 48)
 SLURM_MEMORY_GB = (16, 32, 64, 128)
 SBATCH_NAME = "job.sbatch"

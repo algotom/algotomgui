@@ -613,6 +613,7 @@ class ReconTabUI(BaseTab):
 
     SCAN_LABELS = {"standard": "Standard (180\u00b0)",
                    "360": "Half-acquisition (360\u00b0)"}
+    DEFAULT_RING_METHODS = rutil.DEFAULT_RING_METHODS
 
     def __init__(self):
         super().__init__()
@@ -906,25 +907,33 @@ class ReconTabUI(BaseTab):
             "detector rows (around the slice) and columns. 1: full size.")
         grid.addWidget(self.make_label("Binning", self.spin_binning.toolTip()),
                        0, 0)
+        grid.addWidget(make_pair(self.spin_binning), 0, 1)
         if angle_skip:
             self.spin_angle_skip = self.make_spin(
-                1, 100, 1, "Use every n-th projection. 1: all projections.")
-            grid.addWidget(make_pair(self.spin_binning, "Angle skip",
+                1, 100, 1, "Angle downsampling factor n. 1: all "
+                "projections.")
+            method_tip = ("Angle downsampling. skip: use every n-th "
+                          "projection. binning: average each n consecutive "
+                          "projections and their angles (less noisy than "
+                          "skip).")
+            self.combo_angle_method = self.make_combo(core.ANGLE_METHODS,
+                                                      tip=method_tip)
+            grid.addWidget(self.make_label("Angles", method_tip), 1, 0)
+            grid.addWidget(make_pair(self.combo_angle_method, "Factor",
                                      self.spin_angle_skip,
-                                     self.spin_angle_skip.toolTip()), 0, 1)
-        else:
-            grid.addWidget(make_pair(self.spin_binning), 0, 1)
+                                     self.spin_angle_skip.toolTip()), 1, 1)
 
         def summary():
             parts = [f"Binning {self.spin_binning.value()}"]
             if angle_skip:
-                parts.append(f"Angle skip {self.spin_angle_skip.value()}")
+                parts.append(f"Angle {self.combo_angle_method.currentText()}"
+                             f" {self.spin_angle_skip.value()}")
             return " · ".join(parts)
         self.set_step_summary(grid, summary)
 
     def build_ring_group(self, panel, title):
         grid = self.make_group(panel, title)
-        self.ring_list = RingRemovalList()
+        self.ring_list = RingRemovalList(self.DEFAULT_RING_METHODS)
         self.set_step_summary(grid, lambda: " → ".join(
             step["method"] for step in self.ring_list.steps()) or "None")
         grid.addWidget(self.ring_list, 0, 0, 1, 2)
@@ -1178,6 +1187,19 @@ class FewSlicesReconUI(ReconTabUI):
                 "reconstruction): entry/data/data, with the parameters in "
                 "entry/parameters. tif: rec_#####.tif (sino_#####.tif) "
                 "files and parameters.json.")
+        # Slice reconstruction only: its parameters to the other tabs
+        self.check_share = None
+        if self.WORKFLOW == "few_slices":
+            self.check_share = self.make_check(
+                "Use same parameters for other tabs", True,
+                "Apply the inputs, scan type and processing steps of this "
+                "tab to the other tabs, when clicking Run or ticking this "
+                "box: Center finding (steps 1-5; of 6. Method, only Apply "
+                "log and Use GPU), Parameter tuning (steps 1-4 and 8), Full "
+                "and Vertical reconstruction (steps 1-8; of 9., only Apply "
+                "log and Use GPU). The slices and output are not changed.")
+            row += 1
+            grid.addWidget(self.check_share, row, 0, 1, 2)
         self.btn_save_config, self.btn_add_job = self.add_buttons(
             grid, row + 1, [("Save config/script...", self.save_config),
                             ("Add to job list", self.add_to_job_list)])

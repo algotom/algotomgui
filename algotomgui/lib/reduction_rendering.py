@@ -52,7 +52,7 @@ class DataReductionUI(BaseTab):
     script."""
 
     COLUMNS = ("#", "Data", "HDF key", "Shape", "Output name", "Status", "")
-    BUTTON_TEXTS = ("Add...", "Clear")
+    BUTTON_TEXTS = ("Add...", "Batch add...", "Clear")
     make_spin = staticmethod(ReconTabUI.make_spin)
     make_check = staticmethod(ReconTabUI.make_check)
 
@@ -117,9 +117,15 @@ class DataReductionUI(BaseTab):
             "Add datasets: HDF/nxs files (3D dataset) and folders of tif "
             "files, several at once and in any folders, selected in a "
             "folder tree.")
+        self.btn_batch_add = self.make_wide_button(
+            "Batch add...", self.batch_add,
+            "Add the latest full reconstruction of several scans, by scan "
+            "number (e.g. 74-80, 85), from an input base folder such as "
+            "<proposal>/tomography/processed.")
         self.btn_clear = self.make_wide_button(
             "Clear", self.clear_datasets, "Remove all the datasets.")
-        for row, button in enumerate((self.btn_add, self.btn_clear)):
+        for row, button in enumerate((self.btn_add, self.btn_batch_add,
+                                      self.btn_clear)):
             grid.addWidget(button, row, 1)
         self.layout_main.addWidget(box, 0)
 

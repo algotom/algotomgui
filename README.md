@@ -133,6 +133,40 @@ The app is written to `build_app/algotomgui/`; move the whole folder to
 relocate it. Optional packages installed in the environment (tomopy, astra)
 are bundled.
 
+### Site presets (shared installations)
+
+On a shared installation (e.g. `module load algotomgui`), a presets file
+gives the settings of a user's **first run**: the Slurm node, the Python
+of the Slurm jobs and of the local runs, and the Slurm resources. Once
+users save their settings (Workflow manager), their values are used the
+next times. A filled-in example of the template `cluster_default.json`:
+
+```json
+{
+  "cluster_host": "login.cluster.org",
+  "cluster_python": "/shared/envs/algotom/bin/python",
+  "local_python": "/shared/envs/algotom/bin/python",
+  "cluster_device": "GPU",
+  "cluster_cpus": 16,
+  "cluster_memory_gb": 64,
+  "cluster_hours": 24,
+  "cluster_minutes": 0
+}
+```
+
+`cluster_device`: "CPU" or "GPU"; cores: 8, 16, 32 or 48; memory (GB): 16,
+32, 64 or 128; hours: 0 to 24; minutes: a multiple of 5. Other names:
+`cluster_user`, `output_base`, `input_base`. Entries starting with `_`
+(notes) and empty values are ignored. The file is looked for, in order:
+
+1. the path in the environment variable `ALGOTOMGUI_PRESETS` (e.g. set by
+   the module file: `setenv ALGOTOMGUI_PRESETS /shared/algotomgui/presets.json`);
+2. `algotomgui_presets.json` next to the executable of the standalone app:
+   fill in `cluster_default.json` (repository root, empty template) before
+   `python build_exe_app.py`, which copies it there (or give another file
+   with `--presets`);
+3. `<Python environment>/etc/algotomgui/algotomgui_presets.json`.
+
 ## Usage
 
 ```bash

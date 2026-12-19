@@ -51,6 +51,11 @@ class VerticalRecon(FewSlicesRecon, VerticalReconUI):
                                                           True)))
         self.check_vertical_gpu.setChecked(bool(recon.get("gpu", True)))
 
+    def apply_log_gpu(self, recon):
+        self.check_vertical_log.setChecked(bool(recon.get("apply_log",
+                                                          True)))
+        self.check_vertical_gpu.setChecked(bool(recon.get("gpu", True)))
+
     def check_recon_params(self, recon):
         if recon.get("method") != "Vertical":
             super().check_recon_params(recon)

@@ -330,6 +330,41 @@ class FewSlicesCoreTest(unittest.TestCase):
         finally:
             source.close()
 
+    def test_angle_binning_averages_projections_and_angles(self):
+        projections, _ = make_projections(180.0, 64, 31.5, 181)
+        path = os.path.join(self.folder.name, "keys.hdf")
+        stack = np.concatenate((np.full((2, HEIGHT, 64), 1000.0),
+                                projections, np.full((2, HEIGHT, 64), 10.0)))
+        with h5py.File(path, "w") as file:
+            file.create_dataset("entry/data/data", data=np.float32(stack))
+            file.create_dataset("entry/instrument/image_key",
+                                data=[1, 1] + [0] * 181 + [2, 2])
+        paths = {"data": path, "flat": "", "dark": "", "metadata": ""}
+        params = make_params(paths, "standard", self.output, 1, 4)
+        params["inputs"]["metadata"] = {"path": "", "angle_key": ""}
+        params["downsampling"]["angle_method"] = "binning"
+        source = core.Source(params)
+        try:
+            # 181 projections in groups of 4: the last group has 1
+            self.assertEqual(source.num_proj, 46)
+            angles = np.linspace(0.0, 180.0, 181)
+            expected_angles = [angles[i:i + 4].mean()
+                               for i in range(0, 181, 4)]
+            np.testing.assert_allclose(np.rad2deg(source.angles),
+                                       expected_angles)
+            rows = np.float64(projections[:, 4])
+            expected = np.array([rows[i:i + 4].mean(axis=0)
+                                 for i in range(0, 181, 4)])
+            expected = (expected - 10.0) / 990.0
+            np.testing.assert_allclose(source.sinogram(4), expected,
+                                       atol=1e-5)
+            np.testing.assert_allclose(source.chunk(4, 5)[:, 0], expected,
+                                       atol=1e-5)
+            np.testing.assert_allclose(source.projection(45)[4],
+                                       expected[45], atol=1e-5)
+        finally:
+            source.close()
+
     def test_folder_of_tif_files(self):
         projections, angles = make_projections(180.0, 96, 47.5, 181)
         folder = os.path.join(self.folder.name, "raw", "scan_tif")
@@ -902,55 +937,72 @@ class FewSlicesTabTest(unittest.TestCase):
         from PySide6.QtWidgets import QFileDialog
         from algotomgui.lib.interactions import AlgotomGuiInteraction
         inputs = os.path.join(self.folder.name, "inputs_base")
-        outputs = os.path.join(inputs, "processed")
-        for folder in (inputs, outputs):
+        outputs = os.path.join(inputs, "tomography", "processed")
+        proposal = os.path.join(self.folder.name, "proposal", "tomography")
+        processed = os.path.join(proposal, "processed")
+        for folder in (inputs, processed):
             os.makedirs(folder, exist_ok=True)
         saved = QFileDialog.getExistingDirectory
         gui = AlgotomGuiInteraction()
+        browser = gui.browser
+        shown = []
+
+        def answer(text):
+            """Click the button of this text (the question), or close
+            (information)."""
+            def run(box):
+                shown.append(box.text())
+                if text:
+                    [b for b in box.buttons() if b.text() == text][0].click()
+            return run
         try:
-            # No output base left by other tests; no modal message
+            # No output base left by other tests
             gui.jobs.edit_output.setText("")
             gui.jobs.on_output_entered()
-            gui.browser.exec_output_check = lambda box: None
+            # A new input base: <base>/tomography/processed suggested; it
+            # doesn't exist: asked, Create makes it the output base
+            browser.exec_output_check = answer("Create")
             QFileDialog.getExistingDirectory = staticmethod(
                 lambda *a, **k: inputs)
-            gui.browser.select_base_folder()
+            browser.select_base_folder()
+            self.assertIn("doesn't exist", shown[-1])
+            self.assertIn(outputs, shown[-1])
+            self.assertTrue(os.path.isdir(outputs))
+            self.assertEqual(rutil.output_base(), outputs)
+            self.assertEqual(browser.lbl_output_base.text(), outputs)
+            # The same suggestion again: nothing asked
+            self.assertEqual(browser.suggest_output_base(), "unchanged")
+            self.assertEqual(len(shown), 1)
+            # A tomography folder: <base>/processed (not tomography/
+            # tomography/processed); it exists: set, the user is told
+            browser.exec_output_check = answer(None)
+            browser.set_base_folder(proposal + os.sep)
+            self.assertEqual(browser.suggested_output_base(proposal),
+                             processed)
+            self.assertEqual(browser.suggest_output_base(), "set")
+            self.assertIn("existing folder", shown[-1])
+            self.assertEqual(rutil.output_base(), processed)
+            # Not created: Keep current leaves the output base
+            other = os.path.join(self.folder.name, "other")
+            os.makedirs(other)
+            browser.set_base_folder(other)
+            browser.exec_output_check = answer("Keep current")
+            self.assertEqual(browser.suggest_output_base(), "kept")
+            self.assertFalse(os.path.exists(os.path.join(
+                other, "tomography")))
+            self.assertEqual(rutil.output_base(), processed)
+            # Choose another...: the output base dialog, started in the
+            # input base
             starts = []
             QFileDialog.getExistingDirectory = staticmethod(
                 lambda _parent, _title, start, *a, **k:
                 starts.append(start) or outputs)
-            gui.browser.select_output_base()
-            # The dialog started in the input base
-            self.assertEqual(starts, [inputs])
-            # The output base in the input base, or next to it: no message
-            shown = []
-            gui.browser.exec_output_check = lambda box: shown.append(box)
-            self.assertFalse(gui.browser.check_output_base())
-            gui.browser.set_base_folder(os.path.join(inputs, "processed",
-                                                     "..", "raw"))
-            self.assertFalse(gui.browser.check_output_base())
-            gui.browser.set_base_folder(inputs)
-            # Not in it: told; Change output base... selects it
-            other = os.path.join(self.folder.name, "other", "proposal",
-                                 "raw")
-            os.makedirs(other, exist_ok=True)
-            QFileDialog.getExistingDirectory = staticmethod(
-                lambda *a, **k: other)
-
-            def change(box):
-                shown.append(box.text())
-                box.buttons()[0].click()
-            gui.browser.exec_output_check = change
-            selected = []
-            gui.browser.output_base_func = lambda: selected.append(True)
-            gui.browser.select_base_folder()
-            self.assertIn("no common parent folder", shown[0])
-            self.assertEqual(selected, [True])
-            gui.browser.output_base_func = gui.jobs.browse_output
-            QFileDialog.getExistingDirectory = staticmethod(
-                lambda *a, **k: inputs)
-            gui.browser.exec_output_check = lambda box: None
-            gui.browser.select_base_folder()
+            browser.exec_output_check = answer("Choose another...")
+            self.assertEqual(browser.suggest_output_base(), "chosen")
+            self.assertEqual(starts, [other])
+            self.assertEqual(rutil.output_base(), outputs)
+            browser.set_base_folder(inputs)
+            util.update_config(base_folder=inputs)
         finally:
             QFileDialog.getExistingDirectory = saved
             close_gui(gui)

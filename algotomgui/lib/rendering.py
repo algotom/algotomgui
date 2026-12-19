@@ -557,6 +557,41 @@ class WheelGuard(QObject):
         return False
 
 
+class DialogCursorGuard(QObject):
+    """Application event filter: the normal cursor over a modal dialog
+    opened while the busy cursor is shown (e.g. by an action wrapped in
+    safe_call), and after it closes until that action ends."""
+
+    # Dynamic property of a dialog that pushed a cursor: on the C++ object,
+    # as its Python wrapper may differ between events (e.g. the
+    # QMessageBox of QMessageBox.critical)
+    PROPERTY = "dialogCursorPushed"
+
+    def __init__(self):
+        super().__init__()
+        self.pushed = 0
+
+    def eventFilter(self, obj, event):
+        if not isinstance(obj, QDialog):
+            return False
+        kind = event.type()
+        if kind == QEvent.Show and not obj.property(self.PROPERTY) and \
+                obj.isModal() and QApplication.overrideCursor() is not None:
+            obj.setProperty(self.PROPERTY, True)
+            self.pushed += 1
+            QApplication.setOverrideCursor(Qt.ArrowCursor)
+        elif kind == QEvent.Hide and obj.property(self.PROPERTY):
+            obj.setProperty(self.PROPERTY, False)
+            self.pushed -= 1
+            QApplication.restoreOverrideCursor()
+            # The action that opened the dialog is still running: no busy
+            # cursor for its end either (its own restore still applies)
+            cursor = QApplication.overrideCursor()
+            if cursor is not None and cursor.shape() == Qt.WaitCursor:
+                QApplication.changeOverrideCursor(Qt.ArrowCursor)
+        return False
+
+
 class ToolTipWrapper(QObject):
     """Application event filter wrapping long tooltips before they show,
     including tooltips set after the widgets are built."""

@@ -412,6 +412,132 @@ class JobManagerTest(unittest.TestCase):
         finally:
             self.dispose(manager)
 
+    def test_batch_add_dialog_flow_and_cursor(self):
+        """Batch add (a busy-cursor action): the dialog and the error box
+        it shows work with the normal cursor; an error keeps the dialog
+        and its rows, OK adds the jobs, Cancel adds none; no cursor is
+        left over."""
+        from PySide6.QtCore import QTimer, Qt
+        from algotomgui.lib import rendering as ren
+        from algotomgui.lib.job_interactions import AddJobsDialog
+        guard = ren.DialogCursorGuard()
+        self.app.installEventFilter(guard)
+        full = FullRecon()
+        manager = self.make_manager("batch_flow")
+        manager.template_tabs = {"full_reconstruction": full}
+        for kind in ("metadata", "flat", "dark"):
+            full.set_input(kind, self.scans[0][kind])
+        seen = []
+
+        def cursor():
+            shape = QApplication.overrideCursor()
+            return None if shape is None else shape.shape()
+
+        def run(steps):
+            """Each step acts on the next modal widget shown."""
+            steps = list(steps)
+
+            def poll():
+                widget = QApplication.activeModalWidget()
+                if widget is None or not steps or not widget.isVisible() \
+                        or widget is getattr(poll, "last", None):
+                    return
+                poll.last = widget
+                seen.append((type(widget).__name__, cursor()))
+                steps.pop(0)(widget)
+            timer = QTimer()
+            timer.timeout.connect(poll)
+            timer.start(20)
+            manager.batch_add()
+            timer.stop()
+            self.assertEqual(steps, [])
+
+        def fill(dialog):
+            self.assertIs(dialog, self.first_dialog)
+            dialog.combo_workflow.setCurrentIndex(
+                dialog.combo_workflow.findData("full_reconstruction"))
+            for scan in self.scans[1:]:
+                dialog.add_row(scan["data"], center=47.5)
+            dialog.accept()
+
+        try:
+            # OK without datasets: an error, then the same dialog again
+            run([lambda d: setattr(self, "first_dialog", d) or d.accept(),
+                 lambda box: self.assertIsInstance(box, QMessageBox)
+                 or box.accept(),
+                 fill])
+            self.assertEqual([j["name"] for j in manager.jobs],
+                             ["scan_00002", "scan_00003"])
+            self.assertEqual(
+                [j["params"]["center"]["value"] for j in manager.jobs],
+                [47.5, 47.5])
+            # Cancel: no job added
+            run([lambda d: d.reject()])
+            self.assertEqual(len(manager.jobs), 2)
+            # Error box and dialog: the normal cursor
+            self.assertEqual([c for _n, c in seen], [Qt.ArrowCursor] * 4)
+            self.assertEqual(seen[1][0], "QMessageBox")
+            self.assertIsNone(QApplication.overrideCursor())
+            self.assertEqual(guard.pushed, 0)
+        finally:
+            self.app.removeEventFilter(guard)
+            self.dispose(manager)
+            self.dispose(full)
+
+    def test_site_presets_for_a_first_run(self):
+        """The presets file (ALGOTOMGUI_PRESETS, e.g. set by 'module
+        load') gives the settings of a first run; the values the user
+        saves win the next times."""
+        from unittest import mock
+        presets = os.path.join(self.folder.name, "presets.json")
+        with open(presets, "w") as file:
+            json.dump({"cluster_host": "login.cluster.org",
+                       "cluster_python": "/shared/env/bin/python",
+                       "local_python": sys.executable,
+                       "cluster_cpus": 32, "unknown_name": 1}, file)
+        config = os.path.join(self.folder.name, "first_run",
+                              "config.json")
+        saved_path = util.get_config_path
+        util.get_config_path = lambda: config
+        try:
+            with mock.patch.dict(os.environ,
+                                 {util.PRESETS_ENV: presets}):
+                manager = JobManager()
+                try:
+                    self.assertEqual(manager.edit_host.text(),
+                                     "login.cluster.org")
+                    self.assertEqual(manager.edit_python.text(),
+                                     "/shared/env/bin/python")
+                    self.assertEqual(manager.edit_local_python.text(),
+                                     sys.executable)
+                    self.assertEqual(rutil.local_python(), sys.executable)
+                    self.assertEqual(manager.combo_cores.currentData(), 32)
+                    # Not written to the user's config until saved
+                    self.assertIsNone(util.read_config()[0])
+                    manager.edit_host.setText("other.login")
+                    manager.save_settings()
+                finally:
+                    self.dispose(manager)
+                manager = JobManager()
+                try:
+                    self.assertEqual(manager.edit_host.text(),
+                                     "other.login")
+                    self.assertEqual(manager.edit_python.text(),
+                                     "/shared/env/bin/python")
+                finally:
+                    self.dispose(manager)
+                # An entry the user has saved, without the preset (e.g.
+                # emptied): kept, empty
+                util.update_config(job_python="")
+                self.assertEqual(util.load_config()["job_python"], "")
+            # No presets file: the user's config only
+            self.assertEqual(util.load_config()["job_slurm"]["host"],
+                             "other.login")
+            self.assertNotIn("unknown_name", util.load_config())
+        finally:
+            util.get_config_path = saved_path
+            util._PRESETS_CACHE.clear()
+
     def test_workflows_of_fresh_tabs(self):
         # The tabs' default values are a workflow: no inputs, no output
         from algotomgui.lib.center_interactions import CenterFinder

@@ -369,7 +369,9 @@ class CenterFinderUI(ReconTabUI):
         bgrid.setVerticalSpacing(util.UI_SPACING_ML)
         specs = (
             ("btn_send_center", "Use", self.send_center,
-             "Set this center in the tab the inputs came from (Slice "
+             "Set this center in the reconstruction tabs (Slice "
+             "reconstruction, Parameter tuning, Full and Vertical "
+             "reconstruction) and show the tab the inputs came from (Slice "
              "reconstruction by default)."),
             ("btn_open_centers", "Open list", self.open_centers,
              "Open a list of centers (CSV file) to keep adding to it."),
@@ -425,7 +427,9 @@ class CenterFinderUI(ReconTabUI):
         row.addWidget(self.slider_center, 1)
         self.btn_use_center = self.make_button(
             "Use this center", self.use_slice_center,
-            "Set the center of the shown slice as the center found.")
+            "Set the center of the shown slice as the center found, and in "
+            "the reconstruction tabs (Slice reconstruction, Parameter "
+            "tuning, Full and Vertical reconstruction).")
         row.addWidget(self.btn_use_center)
         page_layout.addLayout(row)
         self.lbl_output = QLabel("Script output:")

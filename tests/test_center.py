@@ -380,6 +380,82 @@ class CenterFinderTest(unittest.TestCase):
         finally:
             close_gui(gui)
 
+    def test_slice_parameters_and_center_shared_with_other_tabs(self):
+        from algotomgui.lib.interactions import AlgotomGuiInteraction
+        gui = AlgotomGuiInteraction()
+        try:
+            few, center = gui.few_slices, gui.center
+            self.assertEqual([s["method"] for s in
+                              gui.vertical.ring_list.steps()],
+                             ["Normalization"])
+            self.assertTrue(few.check_share.isChecked())
+            for tab in (gui.full, gui.vertical, gui.tuning):
+                self.assertIsNone(tab.check_share)
+            center.combo_center_method.setCurrentText("Slice")
+            center.combo_method.setCurrentText("DFI")
+            few.spin_binning.setValue(3)
+            few.spin_crop_left.setValue(5)
+            few.edit_zinger_threshold.setText("0.2")
+            few.ring_list.list.clear()
+            few.ring_list.add_method("Sorting")
+            few.combo_method.setCurrentText("BPF")
+            few.check_recon_log.setChecked(False)
+            few.check_gpu.setChecked(False)
+            few.edit_center.setText("47.5")
+            few.set_input("metadata", self.standard["metadata"])
+            few.set_input("flat", self.standard["flat"])
+            gui.vertical.edit_alpha.setText("30")
+            gui.tuning.edit_zinger_threshold.setText("0.1")
+            # Ticking the box (from unticked) applies the parameters
+            few.check_share.setChecked(False)
+            few.check_share.setChecked(True)
+            expected = few.collect_inputs()
+            for tab in (center, gui.tuning, gui.full, gui.vertical):
+                self.assertEqual(tab.collect_inputs(), expected)
+                self.assertEqual(tab.spin_binning.value(), 3)
+                self.assertEqual(tab.spin_crop_left.value(), 5)
+            for tab in (center, gui.full, gui.vertical):
+                self.assertEqual([s["method"] for s in
+                                  tab.ring_list.steps()], ["Sorting"])
+            for tab in (gui.tuning, gui.full, gui.vertical):
+                self.assertEqual(tab.edit_center.text(), "47.50")
+            for tab in (gui.full, gui.vertical):
+                self.assertEqual(tab.edit_zinger_threshold.text(), "0.2")
+            # Parameter tuning: steps 1-4 and 8 only
+            self.assertEqual(gui.tuning.edit_zinger_threshold.text(), "0.1")
+            self.assertEqual([s["method"] for s in
+                              gui.tuning.ring_list.steps()], ["All stripe"])
+            self.assertTrue(gui.tuning.check_gpu.isChecked())
+            # Reconstruction methods kept; Apply log and Use GPU applied
+            self.assertEqual(gui.full.combo_method.currentText(), "FBP")
+            self.assertFalse(gui.full.check_recon_log.isChecked())
+            self.assertFalse(gui.full.check_gpu.isChecked())
+            self.assertFalse(gui.vertical.check_vertical_log.isChecked())
+            self.assertFalse(gui.vertical.check_vertical_gpu.isChecked())
+            for check in (center.check_slice_log, center.check_gpu,
+                          center.check_vert_log, center.check_vert_gpu):
+                self.assertFalse(check.isChecked())
+            self.assertEqual(center.combo_center_method.currentText(),
+                             "Slice")
+            self.assertEqual(center.combo_method.currentText(), "DFI")
+            self.assertEqual(gui.vertical.edit_alpha.text(), "30")
+            # Unticked: nothing applied
+            few.check_share.setChecked(False)
+            few.spin_binning.setValue(4)
+            few.share_params()
+            self.assertEqual(gui.full.spin_binning.value(), 3)
+            # A center of the Center finding tab: in all the
+            # reconstruction tabs
+            center.edit_center.setText("47.25")
+            center.send_center()
+            for tab in (few, gui.tuning, gui.full, gui.vertical):
+                self.assertEqual(tab.edit_center.text(), "47.25")
+            self.assertIs(gui.main_win.tab_widget.currentWidget(), few)
+            gui.apply_center(50.5)
+            self.assertEqual(gui.full.edit_center.text(), "50.50")
+        finally:
+            close_gui(gui)
+
     def test_manual_find_copies_inputs(self):
         few = FewSlicesRecon()
         few.set_input("metadata", self.half["metadata"])

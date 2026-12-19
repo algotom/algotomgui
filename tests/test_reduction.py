@@ -17,6 +17,8 @@ import algotomgui.lib.recon_core as core
 import algotomgui.lib.utilities as util
 from algotomgui.lib.interactions import BrowserTab
 from algotomgui.lib.reduction_interactions import DataReduction
+# The user's configuration is not used (test_few_slices sets its path)
+import test_few_slices  # noqa: F401
 
 
 class DataReductionTest(unittest.TestCase):
@@ -323,6 +325,79 @@ class DataReductionTest(unittest.TestCase):
             self.assertEqual([d.path for d in tab.datasets],
                              by_name + [self.tifs])
         finally:
+            tab.clear_datasets()
+            self.dispose(tab)
+
+    def test_batch_add_by_scan_numbers(self):
+        """Batch add: the latest full reconstruction of each scan (HDF,
+        else its tif folder); scans without one are skipped and reported
+        in the window."""
+        from PySide6.QtWidgets import QDialog
+        import algotomgui.lib.reduction_batch as rbatch
+        base = os.path.join(self.folder.name, "tomography", "processed")
+        expected = {}
+        for scan, run, kind in ((75, 1, "hdf"), (75, 2, "hdf"),
+                                (76, 1, "tif"), (76, 2, None)):
+            folder = os.path.join(base, f"scan_{scan:05d}",
+                                  f"full_reconstruction_{run:03d}")
+            os.makedirs(folder)
+            if kind == "hdf":
+                path = os.path.join(folder, "full_reconstruction.hdf")
+                with h5py.File(path, "w") as file:
+                    file["entry/data/data"] = self.volumes[0]
+                expected[scan] = path
+            elif kind == "tif":
+                for index, image in enumerate(self.volumes[1]):
+                    losa.save_image(os.path.join(
+                        folder, f"rec_{index:05d}.tif"), image)
+                expected[scan] = folder
+        # Another kind of run only
+        os.makedirs(os.path.join(base, "scan_00078", "few_slices_001"))
+        util.APP_BASE_FOLDER = self.folder.name
+        tab = DataReduction()
+        try:
+            def run(dialog):
+                # The Data browser's <base>/tomography/processed
+                self.assertEqual(dialog.base_folder(), base)
+                dialog.edit_scans.setText("75-78")
+                dialog.btn_scans.click()
+                self.assertEqual(dialog.paths(), [expected[75],
+                                                  expected[76]])
+                status = dialog.lbl_status.text()
+                self.assertIn("2 scan(s) added: 75, 76.", status)
+                self.assertIn("skipped: 77, 78.", status)
+                dialog.edit_scans.setText("76")
+                dialog.add_scans()
+                self.assertIn("Already listed: 76.",
+                              dialog.lbl_status.text())
+                self.assertEqual(len(dialog.paths()), 2)
+                dialog.edit_scans.setText("7a")
+                dialog.add_scans()
+                self.assertIn("not a scan number", dialog.lbl_status.text())
+                return QDialog.Accepted
+
+            tab.exec_batch = run
+            tab.btn_batch_add.click()
+            self.assertEqual([d.path for d in tab.datasets],
+                             [expected[75], expected[76]])
+            self.assertEqual(tab.datasets[0].key, "entry/data/data")
+            self.assertEqual(
+                (util.load_config() or {}).get(rbatch.FOLDER_KEY), base)
+
+            def again(dialog):
+                # Scans already in the tab are not added twice; Cancel
+                dialog.edit_scans.setText("75")
+                dialog.add_scans()
+                self.assertEqual(dialog.paths(), [])
+                self.assertIn("Already listed: 75.",
+                              dialog.lbl_status.text())
+                return QDialog.Rejected
+
+            tab.exec_batch = again
+            tab.batch_add()
+            self.assertEqual(len(tab.datasets), 2)
+        finally:
+            util.APP_BASE_FOLDER = None
             tab.clear_datasets()
             self.dispose(tab)
 

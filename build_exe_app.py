@@ -3,9 +3,15 @@ Build a standalone Algotom GUI app with PyInstaller, for local use.
 
 Install PyInstaller (and, optionally, tomopy and astra-toolbox: they are
 bundled only if installed), then run from the repository root:
-    python build_exe_app.py
+    python build_exe_app.py [--presets site_presets.json]
+
+Cluster defaults of your organization (the settings of a user's first
+run): fill in cluster_default.json, next to this script, before building
+(or give another file with --presets). It is copied next to the executable
+as algotomgui_presets.json, if it has values.
 """
 
+import argparse
 import glob
 import importlib.util
 import os
@@ -43,7 +49,41 @@ def env_libraries(names):
     return sorted(set(files))
 
 
+PRESETS_NAME = "algotomgui_presets.json"
+# Template of the cluster defaults of an organization (empty in the
+# repository)
+DEFAULT_PRESETS = os.path.join(ROOT_DIR, "cluster_default.json")
+
+
+def check_presets(path):
+    """The presets file to copy, checked before the build (a JSON object);
+    None if all its values are empty (e.g. the template)."""
+    import json
+    with open(path, "r", encoding="utf-8") as file:
+        presets = json.load(file)
+    if not isinstance(presets, dict):
+        raise ValueError(f"{path}: not a JSON object")
+    values = {k: v for k, v in presets.items()
+              if not k.startswith("_") and v not in ("", None)}
+    if not values:
+        print(f"Note: no cluster defaults in {path} (all values empty); "
+              f"the app is built without them.")
+        return None
+    print(f"Cluster defaults from {path}: "
+          + ", ".join(f"{k} = {v}" for k, v in values.items()))
+    return os.path.abspath(path)
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Build the Algotom GUI app")
+    parser.add_argument("--presets", default=None,
+                        help="Cluster defaults file, copied next to the "
+                             f"executable as {PRESETS_NAME} (default: "
+                             f"cluster_default.json, if it has values)")
+    args = parser.parse_args()
+    path = args.presets or (DEFAULT_PRESETS if os.path.isfile(
+        DEFAULT_PRESETS) else None)
+    presets = check_presets(path) if path else None
     if not os.path.exists(SCRIPT_NAME):
         print(f"Error: Main script '{SCRIPT_NAME}' not found.")
         print("Please make sure this build script is in the repository root.")
@@ -117,6 +157,11 @@ def main():
         print("\n--- Build Successful! ---")
         # Post-build cleanup and move
         shutil.move(source_app_path, final_app_path)
+        if presets:
+            shutil.copyfile(presets, os.path.join(final_app_path,
+                                                  PRESETS_NAME))
+            print(f"Site presets: {presets} copied as "
+                  f"{os.path.join(final_app_path, PRESETS_NAME)}")
         print("Cleaning up byproducts (build, dist, spec)...")
         shutil.rmtree(dist_path)
         shutil.rmtree(build_path)

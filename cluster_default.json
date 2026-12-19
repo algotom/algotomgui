@@ -1,0 +1,25 @@
+{
+  "_about": [
+    "Cluster defaults of an organization (e.g. a synchrotron or a lab), see README.md, Site presets.",
+    "Fill in the values for your site before building: python build_exe_app.py",
+    "The build copies this file next to the executable as algotomgui_presets.json.",
+    "They are the settings of a user's first run (Workflow manager); the values a user saves are used after that.",
+    "Leave a value empty (\"\") to keep the app's default for it. Keep this file empty in the public repository.",
+    "cluster_host: login node of the Slurm cluster (SSH), e.g. login.cluster.org",
+    "cluster_python: Python of the Slurm jobs on the cluster (needs numpy, h5py and algotom), e.g. /shared/envs/algotom/bin/python",
+    "local_python: Python of the runs on this computer; empty: the app runs them itself with its bundled libraries",
+    "cluster_device: \"CPU\" or \"GPU\" (app default: GPU)",
+    "cluster_cpus: 8, 16, 32 or 48 (app default: 16)",
+    "cluster_memory_gb: 16, 32, 64 or 128 (app default: 32)",
+    "cluster_hours: 0 to 24 (app default: 24)",
+    "cluster_minutes: a multiple of 5 (app default: 0)"
+  ],
+  "cluster_host": "",
+  "cluster_python": "",
+  "local_python": "",
+  "cluster_device": "",
+  "cluster_cpus": "",
+  "cluster_memory_gb": "",
+  "cluster_hours": "",
+  "cluster_minutes": ""
+}

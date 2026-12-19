@@ -19,6 +19,7 @@ import algotomgui.lib.utilities as util
 import algotomgui.lib.recon_core as core
 import algotomgui.lib.recon_utilities as rutil
 from algotomgui.lib.base_logic import BaseLogic
+from algotomgui.lib.reduction_batch import ReductionBatchDialog
 from algotomgui.lib.dataset_picker import (VOLUMES,
                                                  pick_datasets)
 from algotomgui.lib.reduction_rendering import (
@@ -126,6 +127,18 @@ class DataReduction(BaseLogic, DataReductionUI):
         self.remember_folder("data", folder)
         if paths:
             self.add_paths(paths)
+
+    def batch_add(self):
+        """Datasets by scan number: the latest full reconstruction of each
+        scan (Batch add window)."""
+        if self.process is not None:
+            QMessageBox.warning(self, "Datasets not added",
+                                "Wait for the end of the run!")
+            return
+        dialog = ReductionBatchDialog(self, [d.path for d in self.datasets])
+        run = getattr(self, "exec_batch", None) or (lambda d: d.exec())
+        if run(dialog) == ReductionBatchDialog.Accepted and dialog.paths():
+            self.add_paths(dialog.paths())
 
     def add_paths(self, paths, keys=None):
         """Add datasets (with their HDF keys, if given); errors are
@@ -657,7 +670,7 @@ class DataReduction(BaseLogic, DataReductionUI):
         self.btn_run.setEnabled(not running)
         self.btn_stop.setEnabled(running)
         for widget in (self.btn_statistics, self.btn_load_config,
-                       self.btn_add, self.btn_clear):
+                       self.btn_add, self.btn_batch_add, self.btn_clear):
             widget.setEnabled(not running)
         for row in range(self.table.rowCount()):
             for col in (2, 6):

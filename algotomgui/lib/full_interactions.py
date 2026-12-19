@@ -24,6 +24,8 @@ class FullRecon(FewSlicesRecon, FullReconUI):
                        self.spin_binning, self.spin_angle_skip,
                        self.spin_crop_left, self.spin_crop_right):
             widget.valueChanged.connect(lambda _v: self.update_memory())
+        self.combo_angle_method.currentTextChanged.connect(
+            lambda _t: self.update_memory())
         self.update_memory()
 
     def step_spins(self):
@@ -59,7 +61,10 @@ class FullRecon(FewSlicesRecon, FullReconUI):
         rows = min(self.spin_chunk.value() * binning, height)
         width = max(width - self.spin_crop_left.value() -
                     self.spin_crop_right.value(), 1)
-        size = -(-num // self.spin_angle_skip.value()) * rows * width * 4
+        # Angle binning reads all the projections (averaged after reading)
+        skip = 1 if self.combo_angle_method.currentText() == "binning" \
+            else self.spin_angle_skip.value()
+        size = -(-num // skip) * rows * width * 4
         start, stop = self.spin_start.value(), self.spin_stop.value()
         stop = height - 1 if stop < 0 else min(stop, height - 1)
         count = max((stop - start + 1) // binning, 0)

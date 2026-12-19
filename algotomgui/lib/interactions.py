@@ -66,6 +66,9 @@ TAB_TIPS = {
         "<b>Manual</b> to pick it in Center finding.",
         "<b>Run</b>: a new run folder each time, so results can be "
         "compared; the slider browses the slices.",
+        "<b>Use same parameters for other tabs</b>: Run (or ticking it) "
+        "copies the inputs and steps to Center finding, Parameter tuning, "
+        "Full and Vertical reconstruction.",
         "Good result: <b>Add to job list</b> (apply to other scans) or "
         "<b>Save config/script...</b>.",
     ],
@@ -75,8 +78,9 @@ TAB_TIPS = {
         "6. Method <b>Using</b>: Projection or Sinogram (match two images "
         "with the shift slider), Slice, or Vertical slice.",
         "Slice: <b>Reconstruct</b> at a range of centers, browse them, "
-        "<b>Use this center</b>.",
-        "<b>Use</b>: sends the center back to the tab that opened it.",
+        "<b>Use this center</b> (set in the reconstruction tabs too).",
+        "<b>Use</b>: sets the center in the reconstruction tabs and goes "
+        "back to the tab that opened it.",
         "<b>Add to list</b> / <b>Save</b>: a CSV of centers for many "
         "scans (Batch add).",
     ],
@@ -121,7 +125,8 @@ TAB_TIPS = {
         "Make reconstructed volumes smaller: crop, rescale to 8/16-bit, "
         "downsample, reslice.",
         "<b>Add...</b> HDF files or tif folders (several datasets, done "
-        "one after another).",
+        "one after another), or <b>Batch add...</b> by scan number (the "
+        "latest full reconstruction of each scan).",
         "<b>Statistics</b>: <b>Get statistics</b>, then <b>Use as "
         "min/max</b> to rescale all with the same range.",
         "Output format: hdf, tif or mhd (e.g. for Avizo, Dragonfly).",
@@ -223,6 +228,9 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         self.jobs_func = None
         # Selects the output base (Workflow manager)
         self.output_base_func = None
+        # Set by the controller: set_output_base_func(folder) sets the
+        # output base, True if changed
+        self.set_output_base_func = None
         self.show_output_base("")
         config = util.load_config() or {}
         # Hidden files and folders (names starting with '.') listed
@@ -318,39 +326,75 @@ class BrowserTab(BaseLogic, ren.BrowserTabUI):
         if folder:
             self.set_base_folder(folder)
             util.update_config(base_folder=self.base_folder)
-            self.check_output_base()
+            self.suggest_output_base()
 
-    def check_output_base(self):
-        """A new input base whose parent folder doesn't contain the output
-        base (e.g. another proposal): the user is told that the output base
-        may have to change too. True if told."""
-        output = rutil.SETTINGS.get("output_base", "").strip()
-        if not output:
-            return False
-        output = os.path.abspath(output)
-        # The output base in the input base or next to it (in its parent,
-        # e.g. .../raw and .../processed), by path components
-        parent = os.path.dirname(self.base_folder)
-        try:
-            if os.path.commonpath([parent, output]) == parent:
-                return False
-        except ValueError:
-            # Another drive: no common parent
-            pass
-        box = QMessageBox(QMessageBox.Information, "Output base",
-                          f"The new input base:\n{self.base_folder}\n\nThe "
-                          f"output base (unchanged):\n{output}\n\nThey have no "
-                          f"common parent folder: you may want to change "
-                          f"the output base too.", parent=self)
-        change = box.addButton("Change output base...",
-                               QMessageBox.AcceptRole)
-        box.addButton("Keep", QMessageBox.RejectRole)
-        box.setDefaultButton(change)
-        (getattr(self, "exec_output_check", None) or
-         (lambda b: b.exec()))(box)
-        if box.clickedButton() is change:
+    @staticmethod
+    def suggested_output_base(base):
+        """Output base suggested for an input base: <base>/tomography/
+        processed, or <base>/processed if the base is a tomography
+        folder."""
+        base = os.path.abspath(base)
+        if os.path.basename(base).lower() == "tomography":
+            return os.path.join(base, "processed")
+        return os.path.join(base, "tomography", "processed")
+
+    def suggest_output_base(self):
+        """After a new input base: its suggested output base is set if the
+        folder exists (the user is told); else the user is asked to create
+        it, choose another folder or keep the current output base.
+        Returns "unchanged", "set", "created", "chosen" or "kept"."""
+        suggested = self.suggested_output_base(self.base_folder)
+        current = rutil.SETTINGS.get("output_base", "").strip()
+        current = os.path.abspath(current) if current else ""
+        if current == suggested:
+            return "unchanged"
+        run = getattr(self, "exec_output_check", None) or \
+            (lambda b: b.exec())
+        if os.path.isdir(suggested):
+            if not self.set_output_base(suggested):
+                return "kept"
+            box = QMessageBox(
+                QMessageBox.Information, "Output base",
+                f"Output base set to the existing folder:\n{suggested}"
+                + (f"\n\n(It was:\n{current})" if current else "")
+                + "\n\nChange it with Output base if needed.", parent=self)
+            run(box)
+            self.set_status(f"Output base set to {suggested}.")
+            return "set"
+        box = QMessageBox(
+            QMessageBox.Question, "Output base",
+            f"Suggested output base for this input base:\n{suggested}\n\n"
+            f"This folder doesn't exist. Create it and use it as the output "
+            f"base?\n\nCurrent output base:\n{current or 'not set'}",
+            parent=self)
+        create = box.addButton("Create", QMessageBox.AcceptRole)
+        choose = box.addButton("Choose another...", QMessageBox.ActionRole)
+        box.addButton("Keep current", QMessageBox.RejectRole)
+        box.setDefaultButton(create)
+        run(box)
+        clicked = box.clickedButton()
+        if clicked is create:
+            try:
+                os.makedirs(suggested, exist_ok=True)
+            except OSError as error:
+                QMessageBox.critical(self, "Output base",
+                                     f"Cannot create {suggested}:\n{error}")
+                return "kept"
+            if not self.set_output_base(suggested):
+                return "kept"
+            self.set_status(f"Output base created and set: {suggested}.")
+            return "created"
+        if clicked is choose:
             self.select_output_base()
-        return True
+            return "chosen"
+        return "kept"
+
+    def set_output_base(self, folder):
+        """Set the output base (kept by the Workflow manager); False if it
+        couldn't change (e.g. its local jobs are running)."""
+        if self.set_output_base_func is None:
+            return False
+        return self.set_output_base_func(folder)
 
     def listed(self, name):
         return self.show_hidden or not name.startswith(".")
@@ -1532,6 +1576,8 @@ class AlgotomGuiInteraction(QObject):
         self.app.installEventFilter(self.tooltip_wrapper)
         self.wheel_guard = ren.WheelGuard()
         self.app.installEventFilter(self.wheel_guard)
+        self.dialog_cursor_guard = ren.DialogCursorGuard()
+        self.app.installEventFilter(self.dialog_cursor_guard)
         config = util.load_config() or {}
         theme = config.get("theme", ren.DEFAULT_THEME)
         if theme not in ren.THEMES:
@@ -1556,6 +1602,9 @@ class AlgotomGuiInteraction(QObject):
         for workflow, tab in self.jobs.template_tabs.items():
             tab.add_job_func = lambda w=workflow: self.jobs.add_job_of_tab(w)
         self.center.send_center_func = self.send_center
+        self.center.use_center_func = self.apply_center
+        # 'Use same parameters for other tabs' of the Slice reconstruction
+        self.few_slices.share_params_func = self.share_params
         # Tab whose inputs went to the Center finding tab (Manual): it
         # receives the center (Use)
         self.center_target = self.few_slices
@@ -1566,6 +1615,7 @@ class AlgotomGuiInteraction(QObject):
         self.browser.rule_changed_func = self.reset_input_ranges
         # The output base: selected and shown in the Data browser
         self.browser.output_base_func = self.jobs.browse_output
+        self.browser.set_output_base_func = self.set_output_base
         # Its folder dialog starts in the input base
         self.jobs.output_start_func = lambda: self.browser.base_folder
         self.jobs.edit_output.textChanged.connect(
@@ -1663,13 +1713,53 @@ class AlgotomGuiInteraction(QObject):
                                f"{name} tab.")
 
     def send_center(self, center):
-        """Center found in the Center finding tab -> the tab its inputs
-        came from (Slice reconstruction by default)."""
+        """Center found in the Center finding tab -> the reconstruction
+        tabs; the tab its inputs came from (Slice reconstruction by
+        default) is shown."""
+        self.apply_center(center)
         target = self.center_target
-        target.edit_center.setText(f"{center:.2f}")
         self.main_win.tab_widget.setCurrentWidget(target)
-        target.set_status(f"Center of rotation set to {center:.2f} "
-                          f"(Center finding tab).")
+
+    def apply_center(self, center):
+        """Center found in the Center finding tab -> the reconstruction
+        tabs."""
+        for tab in (self.few_slices, self.tuning, self.full, self.vertical):
+            tab.edit_center.setText(f"{center:.2f}")
+            tab.set_status(f"Center of rotation set to {center:.2f} "
+                           f"(Center finding tab).")
+        self.center.set_status(f"Center of rotation {center:.2f} set in "
+                               f"the reconstruction tabs.")
+
+    def share_params(self, params):
+        """Inputs, scan type and processing steps of the Slice
+        reconstruction -> the other processing tabs: Center finding
+        (steps 1-5, not its method), Parameter tuning (steps 1-4 and 8),
+        Full and Vertical reconstruction (steps 1-8); 'Apply log' and 'Use
+        GPU' to the tabs with reconstruction options."""
+        source = self.few_slices
+        state = source.input_state()
+        # Empty inputs (none selected yet) don't clear the other tabs'
+        if not state["inputs"]["data"][0]:
+            state = None
+        log_gpu = {"apply_log": source.check_recon_log.isChecked(),
+                   "gpu": source.check_gpu.isChecked()}
+        for tab in self.input_tabs:
+            if tab is source:
+                continue
+            if state is not None:
+                tab.apply_input_state(state)
+            else:
+                tab.apply_scan_type(params["scan_type"])
+        self.center.apply_preprocessing_params(params)
+        self.center.apply_log_gpu(log_gpu)
+        self.tuning.apply_preprocessing_params(params, rings=False)
+        self.tuning.apply_center_params(params)
+        for tab in (self.full, self.vertical):
+            tab.apply_processing_params(params, recon=False)
+            tab.apply_log_gpu(log_gpu)
+        source.set_status("Inputs and parameters applied to the Center "
+                          "finding, Parameter tuning, Full reconstruction "
+                          "and Vertical reconstruction tabs.")
 
     def on_display_changed(self):
         """Apply the colormap, scale and aspect to the images of all tabs."""
@@ -1770,6 +1860,14 @@ class AlgotomGuiInteraction(QObject):
         0/Last (a new read rule)."""
         for tab in self.input_tabs:
             tab.reset_ranges()
+
+    def set_output_base(self, folder):
+        """Output base of the Workflow manager (all the runs); True if it is
+        now this folder."""
+        folder = os.path.abspath(folder)
+        self.jobs.edit_output.setText(folder)
+        self.jobs.on_output_entered()
+        return self.jobs.output_folder == folder
 
     def ask_output_base(self):
         """First run without an output base: the Data browser (where it is

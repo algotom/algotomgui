@@ -69,7 +69,8 @@ PARAM_LABELS = {
     ("cropping", "left"): "Crop left",
     ("cropping", "right"): "Crop right",
     ("downsampling", "binning"): "Binning",
-    ("downsampling", "angle_skip"): "Angle skip",
+    ("downsampling", "angle_skip"): "Angle factor",
+    ("downsampling", "angle_method"): "Angle downsampling (skip/binning)",
     ("downsampling", "factor"): "Downsampling factor",
     ("ring_removal",): "Ring removal",
     ("reconstruction", "method"): "Reconstruction method",
@@ -291,7 +292,7 @@ class JobManagerUI(BaseTab):
         self.combo_device = self.make_combo_values(("CPU", "GPU"), "GPU")
         self.combo_cores = self.make_combo_values(jcore.SLURM_CORES, 16)
         self.combo_memory = self.make_combo_values(jcore.SLURM_MEMORY_GB, 32)
-        self.combo_hours = self.make_combo_values(range(25), 2)
+        self.combo_hours = self.make_combo_values(range(25), 24)
         self.combo_minutes = self.make_combo_values(range(0, 60, 5), 0)
         for combo in (self.combo_device, self.combo_cores, self.combo_memory,
                       self.combo_hours, self.combo_minutes):

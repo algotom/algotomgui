@@ -35,6 +35,8 @@ PROJECTION_KEY, FLAT_KEY, DARK_KEY = 0, 1, 2
 # standard: 180-degree scan; 360: half-acquisition scan (360 degrees, offset
 # rotation axis)
 SCAN_TYPES = ("standard", "360")
+# Angle downsampling: every n-th projection, or the mean of n
+ANGLE_METHODS = ("skip", "binning")
 # Ring removal methods: algotom prep.removal function and its parameters with
 # their defaults (whose types are the parameters' types)
 RING_METHODS = {
@@ -580,12 +582,26 @@ class Source:
         down = params["downsampling"]
         self.binning = int(down["binning"])
         self.angle_skip = int(down["angle_skip"])
+        # Angle downsampling: "skip" (every n-th projection) or "binning"
+        # (mean of n consecutive projections and their angles)
+        self.angle_method = down.get("angle_method", "skip")
+        if self.angle_method not in ANGLE_METHODS:
+            raise ValueError(f"Unknown angle downsampling method: "
+                             f"{self.angle_method}")
         if self.binning < 1 or self.angle_skip < 1:
-            raise ValueError("Binning and angle skip must be at least 1!")
+            raise ValueError("Binning and angle factor must be at least 1!")
         if self.binning > self.height:
             raise ValueError("The binning is larger than the image height!")
-        self.proj_idx = proj_idx[::self.angle_skip]
-        self.angles = np.deg2rad(angles[::self.angle_skip])
+        # Start of each group of projections averaged (angle binning)
+        self.angle_groups = None
+        if self.angle_method == "binning" and self.angle_skip > 1:
+            self.proj_idx = proj_idx
+            self.angle_groups = np.arange(0, len(proj_idx), self.angle_skip)
+            self.angles = np.deg2rad(self.bin_angles(
+                np.asarray(angles, dtype=np.float64)))
+        else:
+            self.proj_idx = proj_idx[::self.angle_skip]
+            self.angles = np.deg2rad(angles[::self.angle_skip])
         crop = params["cropping"]
         left, right = int(crop["left"]), int(crop["right"])
         if left < 0 or right < 0 or \
@@ -629,7 +645,19 @@ class Source:
 
     @property
     def num_proj(self):
-        return len(self.proj_idx)
+        """Projections of the sinograms (after angle downsampling)."""
+        return len(self.angles)
+
+    def bin_angles(self, data):
+        """Mean of each group of angle_skip consecutive projections (the
+        last group may be smaller) along axis 0; unchanged without angle
+        binning."""
+        if self.angle_groups is None:
+            return data
+        sizes = np.diff(np.append(self.angle_groups, len(data)))
+        sums = np.add.reduceat(data, self.angle_groups, axis=0)
+        shape = (len(sizes),) + (1,) * (np.ndim(data) - 1)
+        return (sums / sizes.reshape(shape)).astype(data.dtype, copy=False)
 
     @property
     def unwarp(self):
@@ -665,7 +693,12 @@ class Source:
 
     def read_slab(self, r0, r1, cancel_event=None):
         """Rows r0:r1 (cropped columns) of the projections used,
-        distortion-corrected if enabled, read in one request."""
+        distortion-corrected if enabled, read in one request; with angle
+        binning, groups of projections averaged."""
+        return self.bin_angles(self.read_raw_slab(r0, r1, cancel_event))
+
+    def read_raw_slab(self, r0, r1, cancel_event=None):
+        """read_slab, without angle binning."""
         if not self.unwarp:
             return self.read_rows(r0, r1, self.left, self.right, cancel_event)
         # Distortion correction (algotom unwarp_sinogram) of each row, from
@@ -675,7 +708,8 @@ class Source:
         b0, b1 = distorted_rows(range(r0, r1), self.height, self.width, *args)
         block = RowBlock(self.read_rows(b0, b1, 0, self.width, cancel_event),
                          b0, self.height)
-        slab = np.empty((self.num_proj, r1 - r0, self.right - self.left),
+        slab = np.empty((len(self.proj_idx), r1 - r0,
+                         self.right - self.left),
                         dtype=np.float32)
         for num, row in enumerate(range(r0, r1)):
             check_cancel(cancel_event)
@@ -688,8 +722,9 @@ class Source:
         request, as in algotom full reconstruction: projections with
         missing (all-zero) rows fixed, binned (rows and columns), then
         flat-field corrected: (projections, (r1 - r0) / binning, width)."""
-        slab = fix_zero_rows(np.asarray(
-            self.read_slab(r0, r1, cancel_event), dtype=np.float32))
+        # Missing rows fixed before the angle binning
+        slab = self.bin_angles(fix_zero_rows(np.asarray(
+            self.read_raw_slab(r0, r1, cancel_event), dtype=np.float32)))
         size = self.binning
         # Each slice as a single sinogram (same rounding)
         return np.stack([self.flat_correct(
@@ -758,14 +793,13 @@ class Source:
         if not 0 <= index < self.num_proj:
             raise ValueError(f"The projection index must be between 0 and "
                              f"{self.num_proj - 1}!")
-        number = int(self.proj_idx[index])
-        if self.tif_files is not None:
-            with Image.open(self.tif_files[number]) as image:
-                mat = np.asarray(image, dtype=np.float32)
-            if mat.ndim == 3:
-                mat = mat.mean(axis=-1)
+        if self.angle_groups is None:
+            numbers = [int(self.proj_idx[index])]
         else:
-            mat = np.asarray(self.dataset[number], dtype=np.float32)
+            start = int(self.angle_groups[index])
+            numbers = self.proj_idx[start:start + self.angle_skip]
+        mat = np.mean([self.raw_projection(int(n)) for n in numbers],
+                      axis=0, dtype=np.float32)
         mat = bin_image(np.float32(
             self.unwarp_image(mat)[:, self.left:self.right]), self.binning)
         if self.flat is None:
@@ -775,6 +809,14 @@ class Source:
         return np.float32(corr.flat_field_correction(
             mat, flat, dark, ratio=float(self.ffc["ratio"]),
             use_dark=bool(self.ffc["use_dark"])))
+
+    def raw_projection(self, number):
+        """Frame 'number' of the data, as float32."""
+        if self.tif_files is not None:
+            with Image.open(self.tif_files[number]) as image:
+                mat = np.asarray(image, dtype=np.float32)
+            return mat.mean(axis=-1) if mat.ndim == 3 else mat
+        return np.asarray(self.dataset[number], dtype=np.float32)
 
     def to_binned(self, center):
         """Center in pixels of the uncropped projection -> pixels of the

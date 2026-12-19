@@ -62,6 +62,8 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
         self.centers_window = None
         # Set by the controller: send_center(value)
         self.send_center_func = None
+        # Set by the controller: use_center(value) ('Use this center')
+        self.use_center_func = None
         self.align_view.shiftChanged.connect(self.on_shift_changed)
         self.image_histogram.levelsChanged.connect(self.on_levels_changed)
         self.view_stack.currentChanged.connect(self.on_view_changed)
@@ -167,6 +169,16 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
                  "apply_log": self.check_slice_log.isChecked()}
         rutil.check_recon_method(method)
         return recon
+
+    def apply_log_gpu(self, recon):
+        """'Apply log' and 'Use GPU' of the Slice and Vertical slice
+        methods."""
+        apply_log = bool(recon.get("apply_log", True))
+        gpu = bool(recon.get("gpu", True))
+        self.check_slice_log.setChecked(apply_log)
+        self.check_gpu.setChecked(gpu)
+        self.check_vert_log.setChecked(apply_log)
+        self.check_vert_gpu.setChecked(gpu)
 
     def slice_centers(self):
         start = self.number(self.edit_center_start, "Start")
@@ -605,6 +617,8 @@ class CenterFinder(ReconInputs, BaseLogic, CenterFinderUI):
         center = self.slices["centers"][number]
         self.edit_center.setText(f"{center:.2f}")
         self.set_status(f"Center of rotation: {center:.2f}")
+        if self.use_center_func is not None:
+            self.use_center_func(center)
 
     # List of centers (data path, crop left, center)
     @ren.safe_call

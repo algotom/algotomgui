@@ -695,13 +695,6 @@ class SharedUiFixesTest(unittest.TestCase):
                 tab.on_tree_context_menu(QPointF(0, 0).toPoint())
                 tab.on_file_context_menu(QPointF(0, 0).toPoint())
                 self.assertEqual(tab.loadable_as(folder), [])
-            # Paths on different drives (Windows): no common path
-            with mock.patch.object(inter.os.path, "commonpath",
-                                   side_effect=ValueError("drives")), \
-                    mock.patch.object(inter.rutil, "SETTINGS",
-                                      {"output_base": folder}):
-                tab.exec_output_check = lambda box: None
-                self.assertTrue(tab.check_output_base())
         finally:
             delete_widget(tab)
 

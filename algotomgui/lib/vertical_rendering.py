@@ -23,6 +23,7 @@ class VerticalReconUI(FewSlicesReconUI):
     OUTPUT_TITLE = "Slices"
     SCRIPT_NAME = rutil.VERTICAL_SCRIPT
     RUN_PREFIX = core.VERTICAL_PREFIX
+    DEFAULT_RING_METHODS = ("Normalization",)
     SLIDER_LABEL = ("Vertical slice", "Vertical slices of the last run (the "
                     "title shows their position).")
 

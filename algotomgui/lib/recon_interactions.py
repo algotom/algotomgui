@@ -385,6 +385,41 @@ class ReconInputs:
         self.edit_dist_coefs.setCursorPosition(0)
         self.check_distortion.setChecked(dist["enable"])
 
+    def apply_scan_type(self, scan_type):
+        self.combo_scan.setCurrentText(
+            self.SCAN_LABELS.get(scan_type, self.SCAN_LABELS["standard"]))
+
+    def apply_preprocessing_params(self, params, rings=True):
+        """Steps shared by the reconstruction and center finding tabs:
+        flat-field and distortion correction, cropping (left, right),
+        downsampling and (rings) ring removal."""
+
+        def get(section, key, default):
+            return params.get(section, {}).get(key, default)
+
+        self.check_ffc.setChecked(bool(get("flat_field", "enable", True)))
+        self.check_use_dark.setChecked(bool(get("flat_field", "use_dark",
+                                                True)))
+        self.edit_ratio.setText(f'{get("flat_field", "ratio", 1.0):g}')
+        self.apply_distortion_params(params.get("distortion"))
+        self.combo_ref_avg.setCurrentText(get("flat_field", "averaging",
+                                              "mean"))
+        self.spin_crop_left.setValue(int(get("cropping", "left", 0)))
+        self.spin_crop_right.setValue(int(get("cropping", "right", 0)))
+        self.spin_binning.setValue(int(get("downsampling", "binning", 1)))
+        if hasattr(self, "spin_angle_skip"):
+            self.spin_angle_skip.setValue(int(get("downsampling",
+                                                  "angle_skip", 1)))
+            self.combo_angle_method.setCurrentText(
+                get("downsampling", "angle_method", "skip"))
+        if not rings:
+            return
+        self.ring_list.list.clear()
+        for step in params.get("ring_removal", []):
+            self.ring_list.add_method(step["method"], step)
+        if self.ring_list.list.count():
+            self.ring_list.list.setCurrentRow(0)
+
     @ren.safe_call
     def load_distortion(self):
         """Fill the distortion fields from a coefficient file (algotom
@@ -544,6 +579,11 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
         # Set by the controller: add_job_func() adds a job of this tab to the
         # Workflow manager
         self.add_job_func = None
+        # Set by the controller: share_params_func(params) applies the
+        # processing parameters of this tab to the other tabs
+        self.share_params_func = None
+        if self.check_share is not None:
+            self.check_share.toggled.connect(self.on_share_toggled)
         self.process_timer = QTimer(self)
         self.process_timer.setInterval(util.WORKER_POLL_MS)
         self.process_timer.timeout.connect(self.poll_process)
@@ -633,6 +673,22 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
     def collect_params(self):
         """Parameters of the workflow: PARAMS of the generated script and
         content of its JSON file."""
+        params = self.processing_params()
+        scan_type = params.pop("scan_type")
+        folder = rutil.output_base()
+        inputs = self.collect_inputs()
+        return {
+            "scan_type": scan_type,
+            "inputs": inputs,
+            **params,
+            **self.selection_params(),
+            "output": {"base_folder": os.path.abspath(folder),
+                       "format": self.combo_format.currentText(),
+                       "run_folder": ""},
+        }
+
+    def processing_params(self):
+        """Scan type and processing steps (no inputs, slices or output)."""
         scan_type = self.scan_type()
         ffc = self.ffc_params()
         zinger = {"enable": self.check_zinger.isChecked(),
@@ -646,16 +702,16 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
             "pad": self.number(self.edit_phase_pad, "Phase filter pad", int),
             "apply_log": self.check_phase_log.isChecked()})
         recon = self.recon_params()
-        folder = rutil.output_base()
         return {
             "scan_type": scan_type,
-            "inputs": self.collect_inputs(),
             "flat_field": ffc,
             "distortion": self.distortion_params(),
             "cropping": {"left": self.spin_crop_left.value(),
                          "right": self.spin_crop_right.value()},
             "downsampling": {"binning": self.spin_binning.value(),
-                             "angle_skip": self.spin_angle_skip.value()},
+                             "angle_skip": self.spin_angle_skip.value(),
+                             "angle_method":
+                                 self.combo_angle_method.currentText()},
             "zinger_removal": zinger,
             "ring_removal": self.ring_list.steps(),
             "phase_filter": phase,
@@ -664,10 +720,6 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
                        "average_radius": self.spin_average_radius.value(),
                        **self.center_method_params()},
             "reconstruction": recon,
-            **self.selection_params(),
-            "output": {"base_folder": os.path.abspath(folder),
-                       "format": self.combo_format.currentText(),
-                       "run_folder": ""},
         }
 
     # Configuration
@@ -705,12 +757,7 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
             raise ValueError(f"Unknown ring removal method(s): {unknown}")
         self.check_recon_params(params.get("reconstruction", {}))
 
-        def get(section, key, default):
-            return params.get(section, {}).get(key, default)
-
-        self.combo_scan.setCurrentText(
-            self.SCAN_LABELS.get(params.get("scan_type", "standard"),
-                                 self.SCAN_LABELS["standard"]))
+        self.apply_scan_type(params.get("scan_type", "standard"))
         # Inputs: as saved, without searching for related files
         for kind in self.path_edits:
             entry = params["inputs"].get(kind, {})
@@ -722,49 +769,66 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
         missing = [p for p in (e.get("path", "") for e in
                                params["inputs"].values()) if p and
                    not os.path.exists(p)]
-        self.check_ffc.setChecked(bool(get("flat_field", "enable", True)))
-        self.check_use_dark.setChecked(bool(get("flat_field", "use_dark",
-                                                True)))
-        self.edit_ratio.setText(f'{get("flat_field", "ratio", 1.0):g}')
-        self.apply_distortion_params(params.get("distortion"))
-        self.combo_ref_avg.setCurrentText(get("flat_field", "averaging",
-                                              "mean"))
-        self.spin_crop_left.setValue(int(get("cropping", "left", 0)))
-        self.spin_crop_right.setValue(int(get("cropping", "right", 0)))
-        self.spin_binning.setValue(int(get("downsampling", "binning", 1)))
-        self.spin_angle_skip.setValue(int(get("downsampling", "angle_skip",
-                                              1)))
+        self.apply_processing_params(params)
+        self.apply_selection_params(params)
+        self.combo_format.setCurrentText(
+            params.get("output", {}).get("format", "hdf"))
+        if missing:
+            QMessageBox.warning(self, "Missing inputs",
+                                "These inputs don't exist anymore:\n"
+                                + "\n".join(missing))
+
+    def apply_processing_params(self, params, recon=True):
+        """Set the processing steps (as processing_params writes them);
+        recon: the reconstruction step too."""
+
+        def get(section, key, default):
+            return params.get(section, {}).get(key, default)
+
+        self.apply_preprocessing_params(params)
         self.check_zinger.setChecked(bool(get("zinger_removal", "enable",
                                               True)))
         self.edit_zinger_threshold.setText(
             f'{get("zinger_removal", "threshold", 0.08):g}')
         self.spin_zinger_size.setValue(int(get("zinger_removal", "size", 2)))
-        self.ring_list.list.clear()
-        for step in params.get("ring_removal", []):
-            self.ring_list.add_method(step["method"], step)
-        if self.ring_list.list.count():
-            self.ring_list.list.setCurrentRow(0)
         self.check_phase.setChecked(bool(get("phase_filter", "enable",
                                              False)))
         self.edit_phase_ratio.setText(f'{get("phase_filter", "ratio", 100):g}')
         self.edit_phase_pad.setText(f'{int(get("phase_filter", "pad", 150))}')
         self.check_phase_log.setChecked(bool(get("phase_filter", "apply_log",
                                                  True)))
+        self.apply_center_params(params)
+        if recon:
+            self.apply_recon_params(params["reconstruction"])
+
+    def apply_center_params(self, params):
+        """8. Center of rotation."""
+        center = params.get("center", {})
+        value = center.get("value", 0.0)
         # The value given (0.0: found again when running), not the one used
-        self.edit_center.setText(f'{float(get("center", "value", 0.0)):.2f}'
-                                 if get("center", "value", 0.0) else "0.0")
-        self.apply_center_method_params(params.get("center", {}))
-        self.spin_center_index.setValue(int(get("center", "sinogram_index",
-                                                -1)))
-        self.spin_average_radius.setValue(int(get("center", "average_radius",
-                                                  0)))
-        self.apply_recon_params(params["reconstruction"])
-        self.apply_selection_params(params)
-        self.combo_format.setCurrentText(get("output", "format", "hdf"))
-        if missing:
-            QMessageBox.warning(self, "Missing inputs",
-                                "These inputs don't exist anymore:\n"
-                                + "\n".join(missing))
+        self.edit_center.setText(f"{float(value):.2f}" if value else "0.0")
+        self.apply_center_method_params(center)
+        self.spin_center_index.setValue(int(center.get("sinogram_index",
+                                                       -1)))
+        self.spin_average_radius.setValue(int(center.get("average_radius",
+                                                         0)))
+
+    def apply_log_gpu(self, recon):
+        """'Apply log' and 'Use GPU' of a reconstruction step."""
+        self.check_recon_log.setChecked(bool(recon.get("apply_log", True)))
+        self.check_gpu.setChecked(bool(recon.get("gpu", True)))
+
+    def share_params(self):
+        """'Use same parameters for other tabs': this tab's parameters to
+        the other tabs (set by the controller)."""
+        if self.share_params_func is not None and self.check_share is not \
+                None and self.check_share.isChecked():
+            self.share_params_func(self.processing_params())
+
+    @ren.safe_call
+    def on_share_toggled(self, checked):
+        if checked:
+            self.share_params()
 
     @staticmethod
     def python_path():
@@ -877,6 +941,7 @@ class FewSlicesRecon(ReconInputs, BaseLogic, FewSlicesReconUI):
             raise ValueError("A calculation is running!")
         rutil.check_local_run(self)
         params = self.collect_params()
+        self.share_params()
         python = self.python_path()
         if python == sys.executable:
             self.check_method_installed(params)
