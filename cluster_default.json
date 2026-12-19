@@ -3,7 +3,7 @@
     "Cluster defaults of an organization (e.g. a synchrotron or a lab), see README.md, Site presets.",
     "Fill in the values for your site before building: python build_exe_app.py",
     "The build copies this file next to the executable as algotomgui_presets.json.",
-    "They are the settings of a user's first run (Workflow manager); the values a user saves are used after that.",
+    "They are the settings of a user's first run (Workflow manager); the values a user saves are used after that (an empty saved cluster_host or cluster_python still takes the preset).",
     "Leave a value empty (\"\") to keep the app's default for it. Keep this file empty in the public repository.",
     "cluster_host: login node of the Slurm cluster (SSH), e.g. login.cluster.org",
     "cluster_python: Python of the Slurm jobs on the cluster (needs numpy, h5py and algotom), e.g. /shared/envs/algotom/bin/python",

@@ -139,7 +139,9 @@ On a shared installation (e.g. `module load algotomgui`), a presets file
 gives the settings of a user's **first run**: the Slurm node, the Python
 of the Slurm jobs and of the local runs, and the Slurm resources. Once
 users save their settings (Workflow manager), their values are used the
-next times. A filled-in example of the template `cluster_default.json`:
+next times; an empty saved Slurm node or Slurm Python still takes the
+preset (an empty Local Python is kept: the application runs the scripts).
+A filled-in example of the template `cluster_default.json`:
 
 ```json
 {

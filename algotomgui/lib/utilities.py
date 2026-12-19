@@ -252,18 +252,33 @@ def read_presets(paths):
     return {}
 
 
+# Settings whose empty saved value means "not set": the preset fills it
+# (an empty Local Python is a choice: the application runs the scripts)
+PRESETS_IF_EMPTY = (("job_python", None), ("job_slurm", "host"))
+
+
 def with_presets(config):
     """The user's config completed with the presets: entries (and Slurm
-    sub-entries) the user has, are kept."""
+    sub-entries) the user has, are kept, except an empty Slurm node or
+    Slurm Python (PRESETS_IF_EMPTY)."""
     presets = load_presets()
     if not presets:
         return config
-    merged = dict(config or {})
+    merged = copy.deepcopy(config or {})
     for key, value in presets.items():
         if key not in merged:
             merged[key] = value
         elif isinstance(value, dict) and isinstance(merged[key], dict):
             merged[key] = dict(value, **merged[key])
+    for key, sub in PRESETS_IF_EMPTY:
+        preset = presets.get(key)
+        if sub is None:
+            if preset and merged.get(key) in ("", None):
+                merged[key] = preset
+        elif isinstance(preset, dict) and preset.get(sub) and \
+                isinstance(merged.get(key), dict) and \
+                merged[key].get(sub) in ("", None):
+            merged[key][sub] = preset[sub]
     return merged
 
 

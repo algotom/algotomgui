@@ -526,10 +526,21 @@ class JobManagerTest(unittest.TestCase):
                                      "/shared/env/bin/python")
                 finally:
                     self.dispose(manager)
-                # An entry the user has saved, without the preset (e.g.
-                # emptied): kept, empty
-                util.update_config(job_python="")
-                self.assertEqual(util.load_config()["job_python"], "")
+                # Saved empty (e.g. saved before the presets existed): the
+                # Slurm Python and node follow the presets; an empty Local
+                # Python is kept (the application runs the scripts)
+                util.update_config(job_python="", job_local_python="",
+                                   job_slurm={"host": "", "cpus": 8})
+                loaded = util.load_config()
+                self.assertEqual(loaded["job_python"],
+                                 "/shared/env/bin/python")
+                self.assertEqual(loaded["job_slurm"]["host"],
+                                 "login.cluster.org")
+                self.assertEqual(loaded["job_slurm"]["cpus"], 8)
+                self.assertEqual(loaded["job_local_python"], "")
+                # Not written to the file
+                self.assertEqual(util.read_config()[0]["job_python"], "")
+                util.update_config(job_slurm={"host": "other.login"})
             # No presets file: the user's config only
             self.assertEqual(util.load_config()["job_slurm"]["host"],
                              "other.login")
